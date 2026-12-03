@@ -74,6 +74,7 @@ bootstrap: fix-perms
 	  *) \
 	    message="Unsupported OS: $${os_id:-unknown}\\n\\nThis builder uses debootstrap and apt. Supported:\\n  Ubuntu, Debian, Tuxedo and derivatives (e.g. Linux Mint).\\n\\nDetected ID: $${os_id:-unknown}\\nID_LIKE: $${os_like:-none}\\n\\nRebuild on an Ubuntu/Debian-based machine."; \
 	    if command -v whiptail >/dev/null 2>&1; then \
+	      . ./shared.sh; \
 	      whiptail --title "Unsupported OS" --msgbox "$$message" 14 76 2>/dev/null || true; \
 	    fi; \
 	    printf '%b\\n' "$$message" >&2; \
