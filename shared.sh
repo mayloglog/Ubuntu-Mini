@@ -16,25 +16,24 @@ export ERROR="${Red}[FAILED]${Font}"
 export WARNING="${Yellow}[ WARN ]${Font}"
 
 #==========================
-# whiptail / newt dialog palette (Morada-inspired)
+# whiptail / newt dialog palette
 #==========================
-# newt only supports the 8 terminal colours (+ bold), so this approximates
-# the Morada scheme: deep blue field, cyan titles/borders, green buttons,
-# yellow highlights and white body text. Exported so every script that
-# sources shared.sh gets the same look for --yesno/--msgbox/--menu prompts.
+# Gray background with white text for every dialog element; the selected
+# listbox row uses white text on a blue background. Exported so every script
+# that sources shared.sh gets the same look for --yesno/--msgbox/--menu prompts.
 export NEWT_COLORS='
-root=,blue
-window=,blue
-border=cyan,blue
-title=boldcyan,blue
-textbox=white,blue
-button=black,green
-compactbutton=black,cyan
-checkbox=white,blue
-checkselected=boldgreen,blue
-listbox=white,blue
-listboxselected=boldyellow,blue
-label=white,blue
+root=white,gray
+window=white,gray
+border=white,gray
+title=boldwhite,gray
+textbox=white,gray
+button=white,gray
+compactbutton=white,gray
+checkbox=white,gray
+checkselected=boldwhite,gray
+listbox=white,gray
+listboxselected=white,blue
+label=white,gray
 '
 
 #==========================
