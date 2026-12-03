@@ -8,7 +8,7 @@
 
 - 通过 `debootstrap --variant=minbase` 生成的最小 Ubuntu 根文件系统。
 - 少量通用 Ubuntu 组件：内核、Dracut、网络工具、apt/GPG 工具、基础硬件探测工具。
-- 通用 Live initrd：`/boot/live-initrd.img`。
+- 通用 Live initrd：`/boot/live-initrd.img`，由 Dracut 生成。Live 系统只装 Dracut；`initramfs-tools` 与 `dracut` 互斥（`Conflicts`），所以不会同时安装，否则 apt 会报依赖冲突。
 - Ubuntu 官方签名的 shim / GRUB 引导文件（BIOS 与 UEFI）。
 - 可选：来自用户自定义 APT 服务器及其签名 key 的软件包。
 
@@ -24,7 +24,7 @@ make customize
 
 弹窗使用 `whiptail` / `dialog` 都支持的通用输入框逐项询问，不依赖 `dialog` 专有的 `--form`。
 
-弹窗包含 7 项：
+弹窗包含 8 项：
 
 | 项目 | 对应变量 | 说明 |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ make customize
 | APT 服务器 | `APT_SOURCE` / `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后需要选择用途：Ubuntu 镜像（替换系统源，无需 key）或自定义签名仓库（自动探测并导入 key）。 |
 | 保留已下载 deb 包 | `KEEP_DOWNLOADED_DEBS` | `yes`/`no`。设为 `yes` 可让中断后的构建不再重新下载 apt 包。 |
 | 允许跨版本构建 | `ALLOW_CROSS_VERSION_BUILD` | `yes`/`no`。设为 `yes` 后，目标 Ubuntu 代号可与构建机不一致（低版本 Mint 构建高版本 ISO 时选 `yes`）。弹窗会显示构建机当前代号供对照。 |
+| SquashFS 压缩方法 | `SQUASHFS_COMPRESSION` | `xz` / `zstd` / `gzip` / `lzo` / `lz4`。默认 `xz`（级别 9），压缩率最高、镜像最小但最慢；追求构建速度可选 `zstd`。 |
 
 ### APT 服务器：镜像还是自定义仓库
 
@@ -113,6 +114,19 @@ sudo apt update && sudo apt install --upgrade debootstrap
 
 构建过程中真正决定目标系统版本的是 `TARGET_UBUNTU_VERSION`（debootstrap 的 suite 与 apt 源都用它），构建机自身的版本只影响上面这道校验，所以放开后不需要改其它脚本。
 
+## SquashFS 压缩方法
+
+Live 根文件系统会被打包成 `image/LiveOS/rootfs.squashfs`。压缩方法由 `SQUASHFS_COMPRESSION` 决定，可在 `make customize` 弹窗或 `make menuconfig` 的 **Build Options → SquashFS compression** 中选择：
+
+| 方法 | 参数 | 特点 |
+| --- | --- | --- |
+| `xz`（默认） | `-comp xz -Xcompression-level 9` | 压缩率最高、镜像最小，但打包最慢、占用内存最多。 |
+| `zstd` | `-comp zstd -Xcompression-level 19` | 压缩率接近 xz，速度快很多。 |
+| `gzip` | `-comp gzip -Xcompression-level 9` | 兼容性最好。 |
+| `lzo` / `lz4` | `-comp lzo` / `-comp lz4` | 最快，但镜像明显更大。 |
+
+默认值是 xz 的最高级别 9（最高压缩格式）。如果构建机内存不足或嫌打包太慢，可改选 `zstd`。注意低版本 `squashfs-tools` 可能不支持 `zstd`/`lz4`，遇到 `unknown compression` 时请先升级该包或改用 `xz`/`gzip`。
+
 ```bash
 cd /path/to/AnduinOS-2
 make customize
@@ -135,7 +149,7 @@ make bootstrap   # 检查构建环境并安装缺失依赖
 ## 目录结构
 
 - `args.sh` — 构建配置，由各脚本读取。
-- `customize.sh` — 上述 7 项配置的 whiptail 弹窗。
+- `customize.sh` — 上述 8 项配置的 whiptail 弹窗。
 - `build.sh` — 主流程：debootstrap、chroot、Live 载荷、ISO 封装、挂载清理与 deb 缓存。
 - `menuconfig.sh` — 完整 TUI 配置菜单。
 - `mods/` — 按序执行的 chroot 模块，只保留通用 Ubuntu 载荷。

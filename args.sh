@@ -80,3 +80,15 @@ export KEEP_DOWNLOADED_DEBS="0"
 
 # Persistent directory used to store the preserved .deb files.
 export APT_CACHE_DIR="$SCRIPT_DIR/apt-cache"
+
+#============================
+# SquashFS compression
+#============================
+
+# Compression algorithm for the Live root filesystem (rootfs.squashfs):
+#   xz    - highest compression ratio, slowest (default)
+#   zstd  - fast with a good ratio
+#   gzip  - widest compatibility
+#   lzo   - fastest, larger image
+# The build maps this to the matching mksquashfs -comp arguments.
+export SQUASHFS_COMPRESSION="xz"

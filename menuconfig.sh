@@ -130,6 +130,7 @@ edit_build() {
         menubox "Build Options" "Select to edit:" \
             "arch"  "Target architecture   [$(get TARGET_ARCH)]" \
             "cache" "Keep downloaded .deb  [$([[ "$(get KEEP_DOWNLOADED_DEBS)" == "1" ]] && printf yes || printf no)]" \
+            "comp"  "SquashFS compression  [$(get SQUASHFS_COMPRESSION)]" \
             "back"  "< Back"
         case "$result" in
             arch)
@@ -143,6 +144,15 @@ edit_build() {
                 keep_choice=$($DIALOG --title "Downloaded Package Cache" --menu "Keep .deb files between builds?" 0 0 2 \
                     "1" "Yes - reuse downloaded packages after an interrupted build" \
                     "0" "No  - discard the cache with the temporary roots" 3>&1 1>&2 2>&3) && set_val KEEP_DOWNLOADED_DEBS "$keep_choice"
+                ;;
+            comp)
+                local comp_choice
+                comp_choice=$($DIALOG --title "SquashFS Compression" --menu "Choose rootfs.squashfs compression:" 0 0 5 \
+                    "xz"   "xz   - highest ratio, slowest (recommended)" \
+                    "zstd" "zstd - good ratio, much faster" \
+                    "gzip" "gzip - widest compatibility" \
+                    "lzo"  "lzo  - fastest, larger image" \
+                    "lz4"  "lz4  - fast, larger image" 3>&1 1>&2 2>&3) && set_val SQUASHFS_COMPRESSION "$comp_choice"
                 ;;
             back|"") return ;;
         esac

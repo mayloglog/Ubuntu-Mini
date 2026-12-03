@@ -165,6 +165,16 @@ case "$cross_rc" in
     *) exit 0 ;;
 esac
 
+# Compression method for rootfs.squashfs. xz is first so it is the default.
+menu_choice "SquashFS Compression" \
+    "Choose the rootfs.squashfs compression method.\n\nxz gives the smallest image (slowest); zstd/gzip/lzo are faster but larger." \
+    xz   "xz   - highest ratio, slowest (recommended)" \
+    zstd "zstd - good ratio, much faster" \
+    gzip "gzip - widest compatibility" \
+    lzo  "lzo  - fastest, larger image" \
+    lz4  "lz4  - fast, larger image" || exit 0
+comp_value="$result"
+
 if [[ ! "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
     msg "Invalid system name" "Use lowercase letters, digits, dot, underscore or hyphen."
     exit 1
@@ -235,17 +245,18 @@ set_val CUSTOM_APT_REPO_PATH "artifacts/$name"
 set_val CUSTOM_APT_SUITE "$(get TARGET_UBUNTU_VERSION)-addon"
 set_val KEEP_DOWNLOADED_DEBS "$keep_value"
 set_val ALLOW_CROSS_VERSION_BUILD "$cross_value"
+set_val SQUASHFS_COMPRESSION "$comp_value"
 
 SAVED_CHANGES=true
 cache_text=$([[ "$keep_value" == "1" ]] && printf 'yes' || printf 'no')
 cross_text=$([[ "$cross_value" == "1" ]] && printf 'yes' || printf 'no')
 if [[ "$server_type" == "mirror" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
 elif [[ -n "$key_url" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
 else
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
 fi

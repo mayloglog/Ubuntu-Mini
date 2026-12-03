@@ -237,14 +237,17 @@ function umount_folders() {
     judge "Clean up chroot /root/mods"
 
     print_ok "Unmounting /proc /sys /dev/pts within chroot..."
-    sudo chroot new_building_os umount /dev/pts || sudo chroot new_building_os umount -lf /dev/pts
-    sudo chroot new_building_os umount /sys || sudo chroot new_building_os umount -lf /sys
-    sudo chroot new_building_os umount /proc || sudo chroot new_building_os umount -lf /proc
+    for mp in /dev/pts /sys /proc; do
+        sudo chroot new_building_os umount "$mp" 2>/dev/null || sudo chroot new_building_os umount -lf "$mp"
+    done
     judge "Unmount /proc /sys /dev/pts"
 
     print_ok "Unmounting /dev /run outside of chroot..."
-    sudo umount new_building_os/dev || sudo umount -lf new_building_os/dev
-    sudo umount new_building_os/run || sudo umount -lf new_building_os/run
+    for mp in dev run; do
+        local target="new_building_os/$mp"
+        mountpoint -q "$target" 2>/dev/null || continue
+        sudo umount "$target" 2>/dev/null || sudo umount -lf "$target"
+    done
     judge "Unmount /dev /run"
 }
 
@@ -281,11 +284,21 @@ function export_live_payload() {
     judge "Generate manifest for filesystem"
     judge "Generate manifest for filesystem-desktop"
 
-    print_ok "Compressing the single root filesystem as /LiveOS/rootfs.squashfs..."
+    # Compression method is configurable; xz at level 9 is the default for
+    # the smallest image. zstd/gzip/lzo trade ratio for speed.
+    local comp_args
+    case "${SQUASHFS_COMPRESSION:-xz}" in
+        zstd)  comp_args=(-comp zstd -Xcompression-level 19) ;;
+        gzip)  comp_args=(-comp gzip -Xcompression-level 9) ;;
+        lzo)   comp_args=(-comp lzo) ;;
+        lz4)   comp_args=(-comp lz4) ;;
+        xz|*)  comp_args=(-comp xz -Xcompression-level 9) ;;
+    esac
+    print_ok "Compressing the single root filesystem as /LiveOS/rootfs.squashfs (${SQUASHFS_COMPRESSION:-xz})..."
     sudo mksquashfs new_building_os image/LiveOS/rootfs.squashfs \
         -noappend -no-duplicates -no-recovery \
         -wildcards -b 1M \
-        -comp zstd -Xcompression-level 19 \
+        "${comp_args[@]}" \
         -e "var/cache/apt/archives/*" \
         -e "tmp/*" \
         -e "tmp/.*" \
@@ -611,11 +624,26 @@ EOF
 function umount_on_exit() {
     sleep 2
     print_ok "Unmounting filesystems before exit..."
-    sudo umount "$SCRIPT_DIR/new_building_os/sys" || sudo umount -lf "$SCRIPT_DIR/new_building_os/sys" || true
-    sudo umount "$SCRIPT_DIR/new_building_os/proc" || sudo umount -lf "$SCRIPT_DIR/new_building_os/proc" || true
-    sudo umount "$SCRIPT_DIR/new_building_os/dev" || sudo umount -lf "$SCRIPT_DIR/new_building_os/dev" || true
-    sudo umount "$SCRIPT_DIR/new_building_os/run" || sudo umount -lf "$SCRIPT_DIR/new_building_os/run" || true
-    judge "Unmount filesystems before exit"
+    local mp rc=0
+    for mp in sys proc dev run; do
+        local target="$SCRIPT_DIR/new_building_os/$mp"
+        mountpoint -q "$target" 2>/dev/null || continue
+        # A plain umount often reports "target is busy" when the chroot is
+        # still winding down; hide that and try lazy/force unmount. Only a
+        # real failure of the final attempt should be surfaced.
+        if sudo umount "$target" 2>/dev/null || sudo umount -lf "$target"; then
+            continue
+        fi
+        print_warn "Could not unmount $target (still busy)"
+        rc=1
+    done
+    if [[ $rc -eq 0 ]]; then
+        print_ok "Unmount filesystems before exit succeeded"
+    else
+        print_error "Unmount filesystems before exit failed"
+    fi
+    # The EXIT trap must not change the original exit status of the build.
+    return 0
 }
 
 function find_stale_mounts() {
