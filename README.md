@@ -14,6 +14,10 @@
 
 默认**不包含**桌面环境、显示管理器、AnduinOS 安装器、品牌 GRUB 主题、语言包集合或持久化 overlay。
 
+Live initrd 只启用 `dmsquash-live` 与 `overlayfs` 模块，不包含负责持久化 overlay 的 `dmsquash-live-autooverlay`：后者在部分新版 Dracut 上会因 `check()` 失败而中断 initrd 生成。Live 启动参数中的 `rd.live.overlay` 由 `dmsquash-live` 自身提供（内存中的临时可写层，重启即丢弃），与持久化无关，因此保留。
+
+Ubuntu 版本代号请到 https://launchpad.net/ubuntu/ 查询（每个版本页的 “Codename”），`make customize` 弹窗内也会提示该地址。
+
 ## 自定义配置
 
 构建前运行终端弹窗：
