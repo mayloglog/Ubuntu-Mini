@@ -165,9 +165,9 @@ case "$cross_rc" in
     *) exit 0 ;;
 esac
 
-# Compression method for rootfs.squashfs. xz is first so it is the default.
+# Compression method for filesystem.squashfs. xz is first so it is the default.
 menu_choice "SquashFS Compression" \
-    "Choose the rootfs.squashfs compression method.\n\nxz gives the smallest image (slowest); zstd/gzip/lzo are faster but larger." \
+    "Choose the filesystem.squashfs compression method.\n\nxz gives the smallest image (slowest); zstd/gzip/lzo are faster but larger." \
     xz   "xz   - highest ratio, slowest (recommended)" \
     zstd "zstd - good ratio, much faster" \
     gzip "gzip - widest compatibility" \

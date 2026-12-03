@@ -132,7 +132,7 @@ sudo apt update && sudo apt install --upgrade debootstrap
 
 ## SquashFS 压缩方法
 
-Live 根文件系统会被打包成 `image/LiveOS/rootfs.squashfs`。压缩方法由 `SQUASHFS_COMPRESSION` 决定，可在 `make customize` 弹窗或 `make menuconfig` 的 **Build Options → SquashFS compression** 中选择：
+Live 根文件系统会被打包成 `image/casper/filesystem.squashfs`，采用 Ubuntu 标准 casper 布局，因此生成的 ISO 可以直接被 Cubic 识别、解压和再定制。引导参数相应使用 `rd.live.dir=casper rd.live.squashimg=filesystem.squashfs`，由 Dracut 从这个路径加载根文件系统。压缩方法由 `SQUASHFS_COMPRESSION` 决定，可在 `make customize` 弹窗或 `make menuconfig` 的 **Build Options → SquashFS compression** 中选择：
 
 | 方法 | 参数 | 特点 |
 | --- | --- | --- |

@@ -147,7 +147,7 @@ edit_build() {
                 ;;
             comp)
                 local comp_choice
-                comp_choice=$($DIALOG --title "SquashFS Compression" --menu "Choose rootfs.squashfs compression:" 0 0 5 \
+                comp_choice=$($DIALOG --title "SquashFS Compression" --menu "Choose filesystem.squashfs compression:" 0 0 5 \
                     "xz"   "xz   - highest ratio, slowest (recommended)" \
                     "zstd" "zstd - good ratio, much faster" \
                     "gzip" "gzip - widest compatibility" \

@@ -87,7 +87,7 @@ export APT_CACHE_DIR="$SCRIPT_DIR/apt-cache"
 # SquashFS compression
 #============================
 
-# Compression algorithm for the Live root filesystem (rootfs.squashfs):
+# Compression algorithm for the Live root filesystem (casper/filesystem.squashfs):
 #   xz    - highest compression ratio, slowest (default)
 #   zstd  - fast with a good ratio
 #   gzip  - widest compatibility

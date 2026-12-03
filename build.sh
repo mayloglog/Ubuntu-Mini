@@ -75,13 +75,13 @@ function clean() {
 function prepare_iso_directory() {
     print_ok "Creating image directory..."
     sudo rm -rf image
-    mkdir -p image/{LiveOS,isolinux,.disk}
+    mkdir -p image/{casper,isolinux,.disk}
     judge "Create image directory"
 }
 
 # Contract: prepare_iso_directory has created the shared image/ output tree.
 # On success, this workshop has unmounted new_building_os and exported:
-#   image/LiveOS/{rootfs.squashfs,vmlinuz,initrd,filesystem.manifest,filesystem.size}
+#   image/casper/{filesystem.squashfs,vmlinuz,initrd,filesystem.manifest,filesystem.size}
 #   image/boot/grub/fonts/unicode-16.pf2
 # We require the completed system to provide its kernel symlink and the
 # dedicated /boot/live-initrd.img. No branded GRUB theme is used. Only this
@@ -297,19 +297,19 @@ function prepare_live_grub_font() {
 function export_live_payload() {
     local REAL_VMLINUZ REAL_INITRD filesystem_size
     # Copy the kernel and the separately-built non-host-only Live initrd.
-    print_ok "Copying the Dracut Live boot artifacts to /LiveOS..."
+    print_ok "Copying the Dracut Live boot artifacts to /casper..."
     # Resolve the distro-maintained symlinks — they always point to the
     # current kernel, so we never pick a stale one left behind by apt.
     REAL_VMLINUZ=$(readlink -f new_building_os/vmlinuz 2>/dev/null)
     [ -f "$REAL_VMLINUZ" ] || REAL_VMLINUZ=$(readlink -f new_building_os/boot/vmlinuz 2>/dev/null)
     REAL_INITRD="new_building_os/boot/live-initrd.img"
-    sudo cp "$REAL_VMLINUZ" image/LiveOS/vmlinuz
-    sudo cp "$REAL_INITRD" image/LiveOS/initrd
+    sudo cp "$REAL_VMLINUZ" image/casper/vmlinuz
+    sudo cp "$REAL_INITRD" image/casper/initrd
     judge "Copy kernel files"
 
     # generate manifest
     print_ok "Generating manifest for filesystem..."
-    sudo chroot new_building_os dpkg-query -W --showformat='${Package} ${Version}\n' | sudo tee image/LiveOS/filesystem.manifest >/dev/null 2>&1
+    sudo chroot new_building_os dpkg-query -W --showformat='${Package} ${Version}\n' | sudo tee image/casper/filesystem.manifest >/dev/null 2>&1
     judge "Generate manifest for filesystem"
     judge "Generate manifest for filesystem-desktop"
 
@@ -325,8 +325,8 @@ function export_live_payload() {
         lz4)   comp_args=(-comp lz4) ;;
         xz|*)  comp_args=(-comp xz -Xdict-size 100%) ;;
     esac
-    print_ok "Compressing the single root filesystem as /LiveOS/rootfs.squashfs (${SQUASHFS_COMPRESSION:-xz})..."
-    sudo mksquashfs new_building_os image/LiveOS/rootfs.squashfs \
+    print_ok "Compressing the single root filesystem as /casper/filesystem.squashfs (${SQUASHFS_COMPRESSION:-xz})..."
+    sudo mksquashfs new_building_os image/casper/filesystem.squashfs \
         -noappend -no-duplicates -no-recovery \
         -wildcards -b 1M \
         "${comp_args[@]}" \
@@ -337,9 +337,9 @@ function export_live_payload() {
         -e "swapfile"
     judge "Compress rootfs"
 
-    print_ok "Generating filesystem.size on /LiveOS/filesystem.size..."
+    print_ok "Generating filesystem.size on /casper/filesystem.size..."
     filesystem_size=$(sudo du -sx --block-size=1 new_building_os | cut -f1)
-    printf '%s\n' "$filesystem_size" > image/LiveOS/filesystem.size
+    printf '%s\n' "$filesystem_size" > image/casper/filesystem.size
     judge "Generate filesystem.size"
 }
 
@@ -398,7 +398,7 @@ function download_live_efi() (
 
 function generate_live_grub_config() {
     local try_text="Try $TARGET_BUSINESS_NAME"
-    local live_boot_args="root=live:CDLABEL=$LIVE_MEDIA_LABEL rd.live.dir=LiveOS rd.live.squashimg=rootfs.squashfs rd.live.overlay"
+    local live_boot_args="root=live:CDLABEL=$LIVE_MEDIA_LABEL rd.live.dir=casper rd.live.squashimg=filesystem.squashfs rd.live.overlay"
 
     cat <<EOF
 search --set=root --file /$TARGET_NAME
@@ -430,20 +430,20 @@ set timeout=10
 
 menuentry "$try_text" --class ubuntu {
     set gfxpayload=auto
-    linux   /LiveOS/vmlinuz $live_boot_args quiet splash ---
-    initrd  /LiveOS/initrd
+    linux   /casper/vmlinuz $live_boot_args quiet splash ---
+    initrd  /casper/initrd
 }
 
 submenu "Advanced Options..." --class recovery {
     menuentry "$try_text (Safe Graphics)" --class driver {
         set gfxpayload=auto
-        linux   /LiveOS/vmlinuz $live_boot_args nomodeset ---
-        initrd  /LiveOS/initrd
+        linux   /casper/vmlinuz $live_boot_args nomodeset ---
+        initrd  /casper/initrd
     }
     menuentry "$try_text (Console Compatibility)" --class recovery {
         set gfxpayload=auto
-        linux   /LiveOS/vmlinuz $live_boot_args quiet splash console=tty0 ---
-        initrd  /LiveOS/initrd
+        linux   /casper/vmlinuz $live_boot_args quiet splash console=tty0 ---
+        initrd  /casper/initrd
     }
 }
 
@@ -517,7 +517,7 @@ custom APT server. Each package keeps its own license; see
 \`/usr/share/doc/<package>/copyright\` inside the Live system and
 \`/usr/share/common-licenses/\` for common license texts.
 
-The [package manifest](LiveOS/filesystem.manifest) is generated automatically
+The [package manifest](casper/filesystem.manifest) is generated automatically
 from this image and lists its installed package names and versions.
 
 ## Please verify the checksum!!!
@@ -721,7 +721,7 @@ function prompt_startup_cleanup() {
 # │   └── umount_on_exit [registered EXIT callback, runs on exit]
 # ├── clean [preserves cached .deb files when enabled]
 # ├── prepare_iso_directory
-# ├── run_chroot_live -> image/LiveOS payload + GRUB font
+# ├── run_chroot_live -> image/casper payload + GRUB font
 # │   ├── download_base_system
 # │   │   ├── bootstrap_ubuntu_root -> new_building_os/ [--cache-dir=apt-cache/live]
 # │   │   └── restore_deb_cache -> apt-cache/live into chroot archives [before apt]
