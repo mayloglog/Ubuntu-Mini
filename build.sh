@@ -10,6 +10,7 @@ SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 export SCRIPT_DIR
 
 source "$SCRIPT_DIR/shared.sh"
+restore_permissions "$SCRIPT_DIR"
 source "$SCRIPT_DIR/args.sh"
 
 # Keep the volume label fixed and generic. Rufus ISO mode rewrites matching

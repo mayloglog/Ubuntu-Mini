@@ -22,6 +22,8 @@
 make customize
 ```
 
+弹窗使用 `whiptail` / `dialog` 都支持的通用输入框逐项询问，不依赖 `dialog` 专有的 `--form`。
+
 弹窗包含 5 项：
 
 | 项目 | 对应变量 | 说明 |
@@ -102,6 +104,8 @@ make
 
 产物位于 `dist/`：ISO 文件与同名 `.sha256` 校验文件。
 
+如果文件是在 Windows 上编辑后上传的，可能丢失可执行位并带上 CRLF 行尾。`make` 的每个目标都会先执行 `fix-perms`，自动 `chmod +x` 并去除 `\r`；`build.sh`、`customize.sh`、`menuconfig.sh` 启动时也会调用同一修复逻辑。因此即使上传后没有执行权限，也可以直接用 `make` 驱动。
+
 常用命令：
 
 ```bash
@@ -120,7 +124,8 @@ make bootstrap   # 检查构建环境并安装缺失依赖
 - `mods/` — 按序执行的 chroot 模块，只保留通用 Ubuntu 载荷。
 - `keys/` — 自动导入的自定义仓库签名 key。
 - `apt-cache/` — 可选保留的 `.deb` 缓存。
-- `tests/` — 原 AnduinOS 验收测试，描述的是上游品牌系统，**不是本最小分支的验收标准**。
+
+原 AnduinOS 验收测试、品牌文档与 Logo/截图资源已从本分支移除；本工程只保留生成最小 Ubuntu 底座所需的文件。
 
 ## 许可证
 

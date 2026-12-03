@@ -7,6 +7,10 @@ ARGS_FILE="$SCRIPT_DIR/args.sh"
 KEY_FILE="$SCRIPT_DIR/keys/custom-archive-keyring.gpg"
 DIALOG=${DIALOG:-whiptail}
 
+# shellcheck disable=SC1090
+source "$SCRIPT_DIR/shared.sh"
+restore_permissions "$SCRIPT_DIR"
+
 for tool in "$DIALOG" curl gpg; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'Missing required tool: %s\n' "$tool" >&2
@@ -48,12 +52,13 @@ msg() {
     "$DIALOG" --title "$1" --msgbox "$2" 0 0
 }
 
-keep_debs_default() {
-    if [[ "$(get KEEP_DOWNLOADED_DEBS)" == "1" ]]; then
-        printf 'yes'
-    else
-        printf 'no'
-    fi
+# whiptail does not support --form; use one --inputbox per field so the
+# dialog works with both whiptail and dialog.
+inputbox() {
+    local title="$1" text="$2" init="$3"
+    local rc=0
+    result=$("$DIALOG" --title "$title" --inputbox "$text" 10 72 "$init" 3>&1 1>&2 2>&3) || rc=$?
+    return $rc
 }
 
 find_key_url() {
@@ -87,30 +92,35 @@ find_key_url() {
     return 1
 }
 
-FORM_FILE="$SCRIPT_DIR/.customize-form.$$"
-if ! "$DIALOG" --title "Custom Ubuntu Base" \
-    --form "Enter the identity of the generated ISO.\nLeave the APT server empty to use Ubuntu repositories only.\nKeep .deb cache = yes to avoid re-downloading packages after an interrupted build." \
-    21 78 5 \
-    "System name"       1 1 "$(get TARGET_NAME)"              20 40 \
-    "Display name"      2 1 "$(get TARGET_BUSINESS_NAME)"     20 32 \
-    "System version"    3 1 "$(get TARGET_BUILD_VERSION)"     20 24 \
-    "APT server"        4 1 "$(get CUSTOM_APT_SERVER)"        20 48 \
-    "Keep .deb cache"   5 1 "$(keep_debs_default)"            20 10 \
-    3>&1 1>&2 2>&3 > "$FORM_FILE"; then
-    rm -f "$FORM_FILE"
-    exit 0
-fi
+msg "Custom Ubuntu Base" "Enter the identity of the generated ISO.\nLeave the APT server empty to use Ubuntu repositories only."
 
-mapfile -t VALUES < "$FORM_FILE"
-rm -f "$FORM_FILE"
+inputbox "System name" "Lowercase system name:" "$(get TARGET_NAME)" || exit 0
+name=$(printf '%s' "$result" | tr -d '[:space:]')
 
-name=$(printf '%s' "${VALUES[0]:-}" | tr -d '[:space:]')
-display=$(printf '%s' "${VALUES[1]:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+inputbox "Display name" "Name shown in the boot menu and ISO metadata:" "$(get TARGET_BUSINESS_NAME)" || exit 0
+display=$(printf '%s' "$result" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 [[ -n "$display" ]] || display="$name"
-version=$(printf '%s' "${VALUES[2]:-}" | tr -d '[:space:]')
-server=$(printf '%s' "${VALUES[3]:-}" | tr -d '[:space:]')
+
+inputbox "System version" "Version string:" "$(get TARGET_BUILD_VERSION)" || exit 0
+version=$(printf '%s' "$result" | tr -d '[:space:]')
+
+inputbox "APT server" "Custom APT server URL (empty = Ubuntu only):" "$(get CUSTOM_APT_SERVER)" || exit 0
+server=$(printf '%s' "$result" | tr -d '[:space:]')
 server=${server%/}
-keep=$(printf '%s' "${VALUES[4]:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+
+cache_opts=()
+if [[ "$(get KEEP_DOWNLOADED_DEBS)" != "1" ]]; then
+    cache_opts=(--defaultno)
+fi
+cache_rc=0
+"$DIALOG" --title "Downloaded Package Cache" --yesno \
+    "Keep downloaded .deb files between builds?\n\nRecommended: yes. An interrupted build can then reuse apt packages instead of downloading them again." \
+    12 72 "${cache_opts[@]}" || cache_rc=$?
+case "$cache_rc" in
+    0) keep_value=1 ;;
+    1) keep_value=0 ;;
+    *) exit 0 ;;
+esac
 
 if [[ ! "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
     msg "Invalid system name" "Use lowercase letters, digits, dot, underscore or hyphen."
@@ -129,14 +139,6 @@ if [[ -n "$server" && ! "$server" =~ ^https?://[^[:space:]]+$ ]]; then
     msg "Invalid APT server" "Enter an http:// or https:// URL, or leave it empty."
     exit 1
 fi
-case "$keep" in
-    yes|y|1) keep_value=1 ;;
-    no|n|0|"") keep_value=0 ;;
-    *)
-        msg "Invalid cache option" "Keep .deb cache must be yes or no."
-        exit 1 ;;
-esac
-
 key_url=""
 if [[ -n "$server" ]]; then
     if ! key_url=$(find_key_url "$server" "$name"); then

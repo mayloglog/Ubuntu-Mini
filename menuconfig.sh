@@ -4,6 +4,11 @@ set -euo pipefail
 
 DIALOG=${DIALOG:-whiptail}
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+# shellcheck disable=SC1090
+source "$SCRIPT_DIR/shared.sh"
+restore_permissions "$SCRIPT_DIR"
+
 ARGS_FILE="$SCRIPT_DIR/args.sh"
 BACKUP_FILE=$(mktemp)
 SAVE_CHANGES=false
@@ -158,7 +163,7 @@ while true; do
         "exit"      "Exit without saving"
     case "$result" in
         custom)
-            "$SCRIPT_DIR/customize.sh" || continue
+            bash "$SCRIPT_DIR/customize.sh" || continue
             SAVE_CHANGES=true
             msg "Saved" "Custom base configuration saved to args.sh."
             exit 0 ;;

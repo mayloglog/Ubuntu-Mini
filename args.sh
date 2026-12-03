@@ -20,11 +20,6 @@ export LC_ALL=en_US.UTF-8
 export LANG=en_US.UTF-8
 export LANGUAGE=en_US:en
 
-# No extra language packs are installed into the minimal Ubuntu base.
-export LANG_PACK_CODES=""
-export LANGUAGE_PACKS=""
-export SUPPORTED_LIVE_REGIONS=""
-
 #==========================
 # OS system information
 #==========================

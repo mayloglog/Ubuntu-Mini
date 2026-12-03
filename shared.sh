@@ -44,6 +44,18 @@ function judge() {
   fi
 }
 
+# Files edited on Windows often lose the executable bit and gain CRLF endings.
+# Restore both before any script is invoked directly.
+function restore_permissions() {
+    local root="$1" f
+    [[ -d "$root" ]] || return 0
+    for f in "$root"/*.sh "$root"/mods/*.sh "$root"/mods/*/install.sh; do
+        [[ -e "$f" ]] || continue
+        sed -i 's/\r$//' "$f" 2>/dev/null || true
+        chmod +x "$f" 2>/dev/null || true
+    done
+}
+
 function wait_network() {
     local wget_opts=(--spider -q --timeout=5 --tries=1)
 
@@ -55,4 +67,4 @@ function wait_network() {
     print_ok "Network is online. Continue..."
 }
 
-export -f print_ok print_error print_warn judge wait_network print_info
+export -f print_ok print_error print_warn judge wait_network print_info restore_permissions

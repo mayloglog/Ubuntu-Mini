@@ -36,20 +36,26 @@ DEPS_CROSS += qemu-user-binfmt
 endif
 DEPS := $(DEPS_COMMON) $(DEPS_$(TARGET_ARCH)) $(DEPS_CROSS)
 
-.PHONY: current clean bootstrap menuconfig customize buildtorrent test help
+.PHONY: current clean bootstrap menuconfig customize fix-perms buildtorrent help
+
+# Windows-edited files can lose +x and gain CRLF line endings.
+# Restore both before any script is invoked.
+fix-perms:
+	@echo "[MAKE] Restoring executable permissions and Unix line endings..."
+	@sed -i 's/\r$$//' ./*.sh mods/*.sh mods/*/install.sh 2>/dev/null || true
+	@chmod +x ./*.sh mods/*.sh mods/*/install.sh 2>/dev/null || true
 
 help:
 	@echo "Usage:"
 	@echo "  make          (or make current)   Build current language"
 	@echo "  make customize                    Set name, version, APT server and deb cache (TUI)"
+	@echo "  make fix-perms                    Restore executable bits and Unix line endings"
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts"
 	@echo "  make bootstrap                    Validate environment and deps"
 	@echo "  make buildtorrent                 Generate torrents for dist/*.iso"
-	@echo "  make test                         Test the newest ISO in dist/"
-	@echo "  make test ISO=... ARCH=...        Test an explicit ISO"
 
-bootstrap:
+bootstrap: fix-perms
 	@if [ "$$(id -u)" -eq 0 ]; then \
 	  echo "Error: Do not run as root"; \
 	  exit 1; \
@@ -80,15 +86,15 @@ bootstrap:
 	  echo "[MAKE] All required packages are already installed."; \
 	fi
 
-menuconfig:
-	@./menuconfig.sh
+menuconfig: fix-perms
+	@bash ./menuconfig.sh
 
-customize:
-	@./customize.sh
+customize: fix-perms
+	@bash ./customize.sh
 
 current: bootstrap
-	@echo "[MAKE] Building current language..."
-	@./build.sh
+	@echo "[MAKE] Building minimal Ubuntu base..."
+	@bash ./build.sh
 
 buildtorrent:
 	@if [ ! -d dist ]; then \
@@ -120,30 +126,7 @@ buildtorrent:
 	done; \
 	echo "[MAKE] Torrent generation complete."
 
-test:
-	@python3 -c 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi' || { echo "[TEST] Install python3-gi and gir1.2-atspi-2.0 to run the acceptance tests." >&2; exit 1; }
-	@python3 tests/run.py clean-disks --root test-results
-	@PYTHONPATH=tests python3 -m unittest discover -s tests/unit -p 'test_*.py' -q
-	@iso='$(ISO)'; arch='$(ARCH)'; \
-	if [ -z "$$iso" ]; then \
-		iso=$$(find dist -maxdepth 1 -type f -name '*.iso' -printf '%T@ %p\n' 2>/dev/null | sort -nr | sed -n '1s/^[^ ]* //p'); \
-		if [ -z "$$iso" ]; then \
-			echo "[ERROR] No ISO found in dist/. Build one or pass ISO=/path/to/image.iso"; \
-			exit 2; \
-		fi; \
-		echo "[TEST] Auto-selected newest ISO: $$iso"; \
-	fi; \
-	if [ -z "$$arch" ]; then \
-		case "$$(basename "$$iso")" in \
-			*amd64*.iso) arch=amd64 ;; \
-			*arm64*.iso|*aarch64*.iso) arch=arm64 ;; \
-			*) echo "[ERROR] Cannot infer architecture from $$iso; pass ARCH=amd64|arm64"; exit 2 ;; \
-		esac; \
-	fi; \
-	python3 tests/run.py --iso "$$iso" --arch "$$arch" \
-		$(TEST_ARGS)
-
-clean:
+clean: fix-perms
 	@echo "[MAKE] Cleaning build artifacts..."
-	@./clean_all.sh
+	@bash ./clean_all.sh
 	@echo "[MAKE] Clean complete."
