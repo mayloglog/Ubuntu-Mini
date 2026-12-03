@@ -77,12 +77,13 @@ make customize
 
 ### 保留已下载 deb 包
 
-`KEEP_DOWNLOADED_DEBS=yes` 时，缓存会在四个层面被保护：
+`KEEP_DOWNLOADED_DEBS=yes` 时，缓存会在五个层面被保护：
 
-1. **debootstrap 阶段**：给 debootstrap 传入 `--cache-dir=apt-cache/live`（引导根对应 `apt-cache/boot`）。它在下载前先查缓存、命中则直接复用，新下载的包也会写入缓存。这样每次构建开头的基础包（ca-certificates、wget、dbus-bin 等）不再重复下载——这是原来"构建开始时下载的包没进缓存"的根因。
-2. **apt 装包阶段**：`apply_mods` 结束后，立即把 `new_building_os/var/cache/apt/archives/` 中的 `*.deb` 快照到 `apt-cache/live/`。这一步不等到下一轮清理，所以即使构建中途失败，已下载的包也不会丢。
-3. **清理模块末尾**：`85-cleanup-mod` 在开启缓存时**不再删除** archives 里的 `.deb`（只清掉 `lock`、`partial` 等临时文件）。镜像打包本来就通过 mksquashfs 的 `-e "var/cache/apt/archives/*"` 排除该目录，所以保留这些包不会让 ISO 变大。
-4. **手动清理时**：`make clean` 在删除 chroot 前也会先保存缓存，因此构建失败后执行 `make clean` 不会丢掉已下载的包。
+1. **debootstrap 阶段**：给 debootstrap 传入 `--cache-dir=apt-cache/live`（引导根对应 `apt-cache/boot`）。它在下载前先查缓存、命中则直接复用，新下载的包也会写入缓存。这只覆盖 debootstrap 自己拉取的基础包（ca-certificates、wget、dbus-bin 等）。
+2. **debootstrap 之后、apt 装包之前**：把 `apt-cache/live/`（引导根为 `apt-cache/boot/`）里的 `*.deb` 拷进新 chroot 的 `/var/cache/apt/archives/`。**这一步才是让后续 `apply_mods` 的 `apt install` 复用缓存的关键**——`--cache-dir` 只管 debootstrap 的基础包，管不到 apt 后续安装的大批量包；缺了这一步，每轮构建都会重新下载约 1GB。
+3. **apt 装包阶段**：`apply_mods` 结束后，立即把 `new_building_os/var/cache/apt/archives/` 中的 `*.deb` 快照到 `apt-cache/live/`。这一步不等到下一轮清理，所以即使构建中途失败，已下载的包也不会丢。
+4. **清理模块末尾**：`85-cleanup-mod` 在开启缓存时**不再删除** archives 里的 `.deb`（只清掉 `lock`、`partial` 等临时文件）。镜像打包本来就通过 mksquashfs 的 `-e "var/cache/apt/archives/*"` 排除该目录，所以保留这些包不会让 ISO 变大。
+5. **手动清理时**：`make clean` 在删除 chroot 前也会先保存缓存，因此构建失败后执行 `make clean` 不会丢掉已下载的包。
 
 缓存目录：
 
@@ -91,13 +92,14 @@ apt-cache/live/   # Live 根文件系统下载的包
 apt-cache/boot/   # 引导加载器相关包
 ```
 
-下一次构建完成 `debootstrap` 后，再把这些 `.deb` 放回新 chroot 的 `/var/cache/apt/archives/`，apt 会直接复用它们。
+下一次构建完成 `debootstrap` 后，这些 `.deb` 会被放回新 chroot 的 `/var/cache/apt/archives/`（即上面第 2 步），apt 会直接复用它们。
 
 注意：
 
 - 只复用完整的 `.deb` 文件，断点处未下载完的临时文件仍然需要重新获取。
 - `apt update` 仍需要网络；该选项减少的是软件包重复下载，不是完全离线构建。
 - 设为 `no` 时，`85-cleanup-mod` 会清空 archives，下一次构建也会删除 `apt-cache/`。
+- 如果构建开头没有出现 `Restored cached .deb files into the Live root`，说明恢复步骤没执行：确认已上传新版 `build.sh`（含 `restore_deb_cache`），且弹窗里确实选择了保留缓存。
 - 如果某次构建结束后 `apt-cache/live/` 的体积远小于实际下载量，通常是用了旧版脚本：`85-cleanup-mod` 会无条件清空 archives，且 debootstrap 没用 `--cache-dir`。确认这些改动已上传，且弹窗里确实选择了保留缓存。
 - 如果缓存里的 deb 疑似损坏导致 debootstrap/apt 报错，手动清空 `apt-cache/` 后重建即可。
 - 最小化底座可能没有安装 openssh，此时 `85-cleanup-mod` 会跳过禁用 `ssh.service`/`ssh.socket`，不会再让构建中断。

@@ -43,6 +43,20 @@ function preserve_deb_cache() {
         -exec cp -a -t "$dest" {} + 2>/dev/null || true
 }
 
+# Feed the persistent cache back into a fresh chroot so `apt install` in the
+# mods phase reuses the .deb files instead of re-downloading them. This is a
+# different stage from debootstrap --cache-dir: that option only covers the
+# handful of base packages debootstrap itself fetches, while this covers the
+# large package set apt installs later in the build.
+function restore_deb_cache() {
+    local root="$1" src="$2"
+    [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
+    [[ -d "$src" ]] || return 0
+    sudo mkdir -p "$root/var/cache/apt/archives"
+    sudo find "$src" -maxdepth 1 -type f -name '*.deb' \
+        -exec cp -a -t "$root/var/cache/apt/archives" {} + 2>/dev/null || true
+}
+
 function clean() {
     print_ok "Cleaning up previous build..."
     preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live" || true
@@ -92,6 +106,13 @@ function download_base_system() {
     # base packages now join the persistent cache too (no re-download).
     bootstrap_ubuntu_root "$SCRIPT_DIR/new_building_os" \
         ca-certificates,wget,dbus-bin "$APT_CACHE_DIR/live"
+    # debootstrap's own cache only covers the base packages it fetches. The
+    # bulk of the payload is installed later by apt in apply_mods, so copy the
+    # persistent cache into the chroot archives BEFORE that stage runs.
+    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
+        restore_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
+        print_ok "Restored cached .deb files into the Live root"
+    fi
 }
 
 # Shared bootstrap only; package sources and workshop actions remain explicit.
@@ -333,6 +354,10 @@ function export_live_payload() {
 function run_chroot_ubuntu() {
     local target_root="$SCRIPT_DIR/official_ubuntu_os"
     bootstrap_ubuntu_root "$target_root" ca-certificates "$APT_CACHE_DIR/boot"
+    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
+        restore_deb_cache "$target_root" "$APT_CACHE_DIR/boot"
+        print_ok "Restored cached .deb files into the bootloader root"
+    fi
     configure_ubuntu_sources "$target_root"
     sudo chroot "$target_root" apt-get update
     download_live_efi \
@@ -698,7 +723,8 @@ function prompt_startup_cleanup() {
 # ├── prepare_iso_directory
 # ├── run_chroot_live -> image/LiveOS payload + GRUB font
 # │   ├── download_base_system
-# │   │   └── bootstrap_ubuntu_root -> new_building_os/ [--cache-dir=apt-cache/live]
+# │   │   ├── bootstrap_ubuntu_root -> new_building_os/ [--cache-dir=apt-cache/live]
+# │   │   └── restore_deb_cache -> apt-cache/live into chroot archives [before apt]
 # │   ├── mount_folders
 # │   ├── setup_apt
 # │   │   └── configure_ubuntu_sources
@@ -710,6 +736,7 @@ function prompt_startup_cleanup() {
 # │   └── export_live_payload -> squashfs, kernel, initrd, manifest, size
 # ├── run_chroot_ubuntu -> image/isolinux/live-efi/ official signed bootloaders
 # │   ├── bootstrap_ubuntu_root -> official_ubuntu_os/ [--cache-dir=apt-cache/boot]
+# │   ├── restore_deb_cache -> apt-cache/boot into chroot archives [before apt]
 # │   ├── configure_ubuntu_sources
 # │   └── download_live_efi
 # └── build_iso -> dist/*.iso + *.sha256
