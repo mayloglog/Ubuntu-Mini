@@ -31,7 +31,7 @@ make customize
 | 系统名 | `TARGET_NAME` | 小写字母/数字/点/下划线/连字符。用作主机名、ISO 搜索文件和自定义仓库默认路径。 |
 | 显示名 | `TARGET_BUSINESS_NAME` | 出现在 ISO 元数据和 Live 启动菜单中的可读名称，可含空格。 |
 | 系统版本 | `TARGET_BUILD_VERSION` | 写入 ISO 元数据，例如 `1.0.0`、`2.0.0-beta1`。 |
-| Ubuntu 版本代号 | `TARGET_UBUNTU_VERSION` | debootstrap 使用的 suite，例如 `tenacious`。版本代号每版都变，弹窗内会提示到 https://ubuntu.com/about/release-cycle 查询；填错会导致镜像检查或 apt 更新失败。 |
+| Ubuntu 版本代号 | `TARGET_UBUNTU_VERSION` | debootstrap 使用的 suite，例如 `tenacious`。版本代号每版都变，弹窗内会提示到 https://launchpad.net/ubuntu/ 查询；填错会导致镜像检查或 apt 更新失败。 |
 | APT 服务器 | `APT_SOURCE` / `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后需要选择用途：Ubuntu 镜像（替换系统源，无需 key）或自定义签名仓库（自动探测并导入 key）。 |
 | 保留已下载 deb 包 | `KEEP_DOWNLOADED_DEBS` | `yes`/`no`。设为 `yes` 可让中断后的构建不再重新下载 apt 包。 |
 | 允许跨版本构建 | `ALLOW_CROSS_VERSION_BUILD` | `yes`/`no`。设为 `yes` 后，目标 Ubuntu 代号可与构建机不一致（低版本 Mint 构建高版本 ISO 时选 `yes`）。弹窗会显示构建机当前代号供对照。 |
