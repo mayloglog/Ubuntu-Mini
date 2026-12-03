@@ -39,7 +39,7 @@ make customize
 | APT 服务器 | `APT_SOURCE` / `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后需要选择用途：Ubuntu 镜像（替换系统源，无需 key）或自定义签名仓库（自动探测并导入 key）。 |
 | 保留已下载 deb 包 | `KEEP_DOWNLOADED_DEBS` | `yes`/`no`。设为 `yes` 可让中断后的构建不再重新下载 apt 包。 |
 | 允许跨版本构建 | `ALLOW_CROSS_VERSION_BUILD` | `yes`/`no`。设为 `yes` 后，目标 Ubuntu 代号可与构建机不一致（低版本 Mint 构建高版本 ISO 时选 `yes`）。弹窗会显示构建机当前代号供对照。 |
-| SquashFS 压缩方法 | `SQUASHFS_COMPRESSION` | `xz` / `zstd` / `gzip` / `lzo` / `lz4`。默认 `xz`（级别 9），压缩率最高、镜像最小但最慢；追求构建速度可选 `zstd`。 |
+| SquashFS 压缩方法 | `SQUASHFS_COMPRESSION` | `xz` / `zstd` / `gzip` / `lzo` / `lz4`。默认 `xz`（最大字典），压缩率最高、镜像最小但最慢；追求构建速度可选 `zstd`。 |
 
 ### APT 服务器：镜像还是自定义仓库
 
@@ -77,11 +77,12 @@ make customize
 
 ### 保留已下载 deb 包
 
-`KEEP_DOWNLOADED_DEBS=yes` 时，缓存会在三个层面被保护：
+`KEEP_DOWNLOADED_DEBS=yes` 时，缓存会在四个层面被保护：
 
-1. **构建过程中**：`apply_mods` 装包结束后，立即把 `new_building_os/var/cache/apt/archives/` 中的 `*.deb` 快照到 `apt-cache/live/`。这一步不等到下一轮清理，所以即使构建中途失败，已下载的包也不会丢。
-2. **清理模块末尾**：`85-cleanup-mod` 在开启缓存时**不再删除** archives 里的 `.deb`（只清掉 `lock`、`partial` 等临时文件）。镜像打包本来就通过 mksquashfs 的 `-e "var/cache/apt/archives/*"` 排除该目录，所以保留这些包不会让 ISO 变大。
-3. **手动清理时**：`make clean` 在删除 chroot 前也会先保存缓存，因此构建失败后执行 `make clean` 不会丢掉已下载的包。
+1. **debootstrap 阶段**：给 debootstrap 传入 `--cache-dir=apt-cache/live`（引导根对应 `apt-cache/boot`）。它在下载前先查缓存、命中则直接复用，新下载的包也会写入缓存。这样每次构建开头的基础包（ca-certificates、wget、dbus-bin 等）不再重复下载——这是原来"构建开始时下载的包没进缓存"的根因。
+2. **apt 装包阶段**：`apply_mods` 结束后，立即把 `new_building_os/var/cache/apt/archives/` 中的 `*.deb` 快照到 `apt-cache/live/`。这一步不等到下一轮清理，所以即使构建中途失败，已下载的包也不会丢。
+3. **清理模块末尾**：`85-cleanup-mod` 在开启缓存时**不再删除** archives 里的 `.deb`（只清掉 `lock`、`partial` 等临时文件）。镜像打包本来就通过 mksquashfs 的 `-e "var/cache/apt/archives/*"` 排除该目录，所以保留这些包不会让 ISO 变大。
+4. **手动清理时**：`make clean` 在删除 chroot 前也会先保存缓存，因此构建失败后执行 `make clean` 不会丢掉已下载的包。
 
 缓存目录：
 
@@ -97,7 +98,8 @@ apt-cache/boot/   # 引导加载器相关包
 - 只复用完整的 `.deb` 文件，断点处未下载完的临时文件仍然需要重新获取。
 - `apt update` 仍需要网络；该选项减少的是软件包重复下载，不是完全离线构建。
 - 设为 `no` 时，`85-cleanup-mod` 会清空 archives，下一次构建也会删除 `apt-cache/`。
-- 如果某次构建结束后 `apt-cache/live/` 的体积远小于实际下载量，通常是用了旧版脚本：`85-cleanup-mod` 会无条件清空 archives。确认该模块中 `KEEP_DOWNLOADED_DEBS` 判断存在，且弹窗里确实选择了保留缓存。
+- 如果某次构建结束后 `apt-cache/live/` 的体积远小于实际下载量，通常是用了旧版脚本：`85-cleanup-mod` 会无条件清空 archives，且 debootstrap 没用 `--cache-dir`。确认这些改动已上传，且弹窗里确实选择了保留缓存。
+- 如果缓存里的 deb 疑似损坏导致 debootstrap/apt 报错，手动清空 `apt-cache/` 后重建即可。
 - 最小化底座可能没有安装 openssh，此时 `85-cleanup-mod` 会跳过禁用 `ssh.service`/`ssh.socket`，不会再让构建中断。
 
 ## 启动时的挂载清理提示
@@ -132,12 +134,15 @@ Live 根文件系统会被打包成 `image/LiveOS/rootfs.squashfs`。压缩方�
 
 | 方法 | 参数 | 特点 |
 | --- | --- | --- |
-| `xz`（默认） | `-comp xz -Xcompression-level 9` | 压缩率最高、镜像最小，但打包最慢、占用内存最多。 |
+| `xz`（默认） | `-comp xz -Xdict-size 100%` | 压缩率最高、镜像最小，但打包最慢、占用内存最多。xz 压缩器不支持 `-Xcompression-level`，改用最大字典（等于 1M 块大小）达到最高压缩。 |
 | `zstd` | `-comp zstd -Xcompression-level 19` | 压缩率接近 xz，速度快很多。 |
 | `gzip` | `-comp gzip -Xcompression-level 9` | 兼容性最好。 |
 | `lzo` / `lz4` | `-comp lzo` / `-comp lz4` | 最快，但镜像明显更大。 |
 
-默认值是 xz 的最高级别 9（最高压缩格式）。如果构建机内存不足或嫌打包太慢，可改选 `zstd`。注意低版本 `squashfs-tools` 可能不支持 `zstd`/`lz4`，遇到 `unknown compression` 时请先升级该包或改用 `xz`/`gzip`。
+默认是 xz 的最大字典（`-Xdict-size 100%`，最高压缩格式）。如果构建机内存不足或嫌打包太慢，可改选 `zstd`。注意：
+
+- xz 压缩器**不支持** `-Xcompression-level`（只有 `zstd`/`gzip` 支持），传入会报 `Unrecognised compressor option`。脚本已针对各压缩器分别生成正确参数。
+- 低版本 `squashfs-tools` 可能不支持 `zstd`/`lz4` 或 `-Xdict-size`，遇到 `unknown compression` 或未识别选项时请先升级 `squashfs-tools`，或临时改用 `-comp xz`（不带 `-Xdict-size`）验证。
 
 ```bash
 cd /path/to/AnduinOS-2

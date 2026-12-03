@@ -43,15 +43,6 @@ function preserve_deb_cache() {
         -exec cp -a -t "$dest" {} + 2>/dev/null || true
 }
 
-function restore_deb_cache() {
-    local root="$1" src="$2"
-    [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
-    [[ -d "$src" ]] || return 0
-    sudo mkdir -p "$root/var/cache/apt/archives"
-    sudo find "$src" -maxdepth 1 -type f -name '*.deb' \
-        -exec cp -a -t "$root/var/cache/apt/archives" {} + 2>/dev/null || true
-}
-
 function clean() {
     print_ok "Cleaning up previous build..."
     preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live" || true
@@ -97,22 +88,35 @@ function run_chroot_live() {
 
 function download_base_system() {
     # Early mods need dbus-uuidgen; the Ubuntu base supplies dbus-bin.
-    bootstrap_ubuntu_root "$SCRIPT_DIR/new_building_os" ca-certificates,wget,dbus-bin
-    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
-        restore_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
-        print_ok "Restored cached .deb files into the Live root"
-    fi
+    # debootstrap reuses/downloads these packages through --cache-dir, so the
+    # base packages now join the persistent cache too (no re-download).
+    bootstrap_ubuntu_root "$SCRIPT_DIR/new_building_os" \
+        ca-certificates,wget,dbus-bin "$APT_CACHE_DIR/live"
 }
 
 # Shared bootstrap only; package sources and workshop actions remain explicit.
 function bootstrap_ubuntu_root() {
     local target_root=$1
     local packages=$2
+    local cache_dir="${3:-}"
     print_ok "Bootstrapping Ubuntu $TARGET_UBUNTU_VERSION ($TARGET_ARCH) in $target_root..."
     sudo mkdir -p "$target_root"
-    sudo debootstrap --arch="$TARGET_ARCH" --variant=minbase \
-        --include="$packages" \
-        "$TARGET_UBUNTU_VERSION" "$target_root" "$APT_SOURCE"
+    # debootstrap's own cache is the only way to avoid re-downloading the base
+    # package set: it checks cache_dir for each .deb before fetching and stores
+    # new downloads there. Our old restore ran AFTER debootstrap, too late to
+    # help. Requires an absolute path, which APT_CACHE_DIR already is.
+    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" && -n "$cache_dir" ]]; then
+        sudo mkdir -p "$cache_dir"
+        print_ok "Reusing cached .deb files from $cache_dir"
+        sudo debootstrap --arch="$TARGET_ARCH" --variant=minbase \
+            --cache-dir="$cache_dir" \
+            --include="$packages" \
+            "$TARGET_UBUNTU_VERSION" "$target_root" "$APT_SOURCE"
+    else
+        sudo debootstrap --arch="$TARGET_ARCH" --variant=minbase \
+            --include="$packages" \
+            "$TARGET_UBUNTU_VERSION" "$target_root" "$APT_SOURCE"
+    fi
     judge "Bootstrap Ubuntu build environment"
 }
 
@@ -288,15 +292,17 @@ function export_live_payload() {
     judge "Generate manifest for filesystem"
     judge "Generate manifest for filesystem-desktop"
 
-    # Compression method is configurable; xz at level 9 is the default for
-    # the smallest image. zstd/gzip/lzo trade ratio for speed.
+    # Compression method is configurable; xz is the default for the smallest
+    # image. Note xz does NOT support -Xcompression-level in mksquashfs (only
+    # zstd/gzip do); its ratio is driven by the dictionary size instead, so
+    # -Xdict-size 100% (equal to the 1M block size) gives the strongest xz.
     local comp_args
     case "${SQUASHFS_COMPRESSION:-xz}" in
         zstd)  comp_args=(-comp zstd -Xcompression-level 19) ;;
         gzip)  comp_args=(-comp gzip -Xcompression-level 9) ;;
         lzo)   comp_args=(-comp lzo) ;;
         lz4)   comp_args=(-comp lz4) ;;
-        xz|*)  comp_args=(-comp xz -Xcompression-level 9) ;;
+        xz|*)  comp_args=(-comp xz -Xdict-size 100%) ;;
     esac
     print_ok "Compressing the single root filesystem as /LiveOS/rootfs.squashfs (${SQUASHFS_COMPRESSION:-xz})..."
     sudo mksquashfs new_building_os image/LiveOS/rootfs.squashfs \
@@ -326,11 +332,7 @@ function export_live_payload() {
 # or the Live squashfs. No branded rootfs contents are required here.
 function run_chroot_ubuntu() {
     local target_root="$SCRIPT_DIR/official_ubuntu_os"
-    bootstrap_ubuntu_root "$target_root" ca-certificates
-    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
-        restore_deb_cache "$target_root" "$APT_CACHE_DIR/boot"
-        print_ok "Restored cached .deb files into the bootloader root"
-    fi
+    bootstrap_ubuntu_root "$target_root" ca-certificates "$APT_CACHE_DIR/boot"
     configure_ubuntu_sources "$target_root"
     sudo chroot "$target_root" apt-get update
     download_live_efi \
@@ -696,17 +698,18 @@ function prompt_startup_cleanup() {
 # ├── prepare_iso_directory
 # ├── run_chroot_live -> image/LiveOS payload + GRUB font
 # │   ├── download_base_system
-# │   │   └── bootstrap_ubuntu_root -> new_building_os/
+# │   │   └── bootstrap_ubuntu_root -> new_building_os/ [--cache-dir=apt-cache/live]
 # │   ├── mount_folders
 # │   ├── setup_apt
 # │   │   └── configure_ubuntu_sources
 # │   ├── apply_mods
 # │   │   └── /root/mods/install_all_mods.sh [inside Live chroot]
+# │   ├── preserve_deb_cache -> apt-cache/live [snapshot after apt]
 # │   ├── umount_folders
 # │   ├── prepare_live_grub_font
 # │   └── export_live_payload -> squashfs, kernel, initrd, manifest, size
 # ├── run_chroot_ubuntu -> image/isolinux/live-efi/ official signed bootloaders
-# │   ├── bootstrap_ubuntu_root -> official_ubuntu_os/
+# │   ├── bootstrap_ubuntu_root -> official_ubuntu_os/ [--cache-dir=apt-cache/boot]
 # │   ├── configure_ubuntu_sources
 # │   └── download_live_efi
 # └── build_iso -> dist/*.iso + *.sha256
