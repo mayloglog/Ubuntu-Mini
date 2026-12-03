@@ -89,7 +89,7 @@ bootstrap: fix-perms
 	  host="$$(lsb_release -cs 2>/dev/null)"; \
 	fi; \
 	target=$$(grep -oP 'export TARGET_UBUNTU_VERSION="\K[^"]+' args.sh); \
-	allow_cross=$$(grep -oP 'export ALLOW_CROSS_VERSION_BUILD="\K[^"]+' args.sh || true); \
+	allow_cross=$$(grep -E '^[[:space:]]*export[[:space:]]+ALLOW_CROSS_VERSION_BUILD=' args.sh | sed -E 's/^[^=]*=//; s/^["'"'"']//; s/["'"'"'][[:space:]]*$$//' | head -1 || true); \
 	if [ "$$host" != "$$target" ]; then \
 	  if [ "$$allow_cross" = "1" ]; then \
 	    echo "[MAKE] Warning: host codename '$$host' != target '$$target'; cross-version build allowed."; \

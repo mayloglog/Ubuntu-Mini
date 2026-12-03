@@ -45,7 +45,12 @@ get() {
 set_val() {
     local key="$1" val="$2" escaped
     escaped=$(printf '%s\n' "$val" | sed 's/[\/&]/\\&/g')
-    sed -i "s|^export ${key}=.*|export ${key}=\"${escaped}\"|" "$ARGS_FILE"
+    if grep -q "^export ${key}=" "$ARGS_FILE"; then
+        sed -i "s|^export ${key}=.*|export ${key}=\"${escaped}\"|" "$ARGS_FILE"
+    else
+        # Older args.sh copies may lack newly added keys; append them.
+        printf 'export %s="%s"\n' "$key" "$val" >> "$ARGS_FILE"
+    fi
 }
 
 msg() {
@@ -141,6 +146,25 @@ case "$cache_rc" in
     *) exit 0 ;;
 esac
 
+host_codename=unknown
+if [[ -r /etc/os-release ]]; then
+    # shellcheck disable=SC1091
+    host_codename=$(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-${VERSION_CODENAME:-unknown}}")
+fi
+cross_opts=()
+if [[ "$(get ALLOW_CROSS_VERSION_BUILD)" != "1" ]]; then
+    cross_opts=(--defaultno)
+fi
+cross_rc=0
+"$DIALOG" --title "Cross-version Build" --yesno \
+    "Allow building a target Ubuntu codename different from this machine's?\n\nNeeded when customizing a newer ISO on an older Linux Mint host.\nThis machine's Ubuntu codename: $host_codename" \
+    13 72 "${cross_opts[@]}" || cross_rc=$?
+case "$cross_rc" in
+    0) cross_value=1 ;;
+    1) cross_value=0 ;;
+    *) exit 0 ;;
+esac
+
 if [[ ! "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
     msg "Invalid system name" "Use lowercase letters, digits, dot, underscore or hyphen."
     exit 1
@@ -210,16 +234,18 @@ fi
 set_val CUSTOM_APT_REPO_PATH "artifacts/$name"
 set_val CUSTOM_APT_SUITE "$(get TARGET_UBUNTU_VERSION)-addon"
 set_val KEEP_DOWNLOADED_DEBS "$keep_value"
+set_val ALLOW_CROSS_VERSION_BUILD "$cross_value"
 
 SAVED_CHANGES=true
 cache_text=$([[ "$keep_value" == "1" ]] && printf 'yes' || printf 'no')
+cross_text=$([[ "$cross_value" == "1" ]] && printf 'yes' || printf 'no')
 if [[ "$server_type" == "mirror" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text"
 elif [[ -n "$key_url" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text"
 else
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text"
 fi

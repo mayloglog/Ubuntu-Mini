@@ -24,7 +24,7 @@ make customize
 
 弹窗使用 `whiptail` / `dialog` 都支持的通用输入框逐项询问，不依赖 `dialog` 专有的 `--form`。
 
-弹窗包含 6 项：
+弹窗包含 7 项：
 
 | 项目 | 对应变量 | 说明 |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ make customize
 | Ubuntu 版本代号 | `TARGET_UBUNTU_VERSION` | debootstrap 使用的 suite，例如 `tenacious`。版本代号每版都变，弹窗内会提示到 https://ubuntu.com/about/release-cycle 查询；填错会导致镜像检查或 apt 更新失败。 |
 | APT 服务器 | `APT_SOURCE` / `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后需要选择用途：Ubuntu 镜像（替换系统源，无需 key）或自定义签名仓库（自动探测并导入 key）。 |
 | 保留已下载 deb 包 | `KEEP_DOWNLOADED_DEBS` | `yes`/`no`。设为 `yes` 可让中断后的构建不再重新下载 apt 包。 |
+| 允许跨版本构建 | `ALLOW_CROSS_VERSION_BUILD` | `yes`/`no`。设为 `yes` 后，目标 Ubuntu 代号可与构建机不一致（低版本 Mint 构建高版本 ISO 时选 `yes`）。弹窗会显示构建机当前代号供对照。 |
 
 ### APT 服务器：镜像还是自定义仓库
 
@@ -104,7 +105,7 @@ apt-cache/boot/   # 引导加载器相关包
 
 目标版本代号默认必须与构建机的 Ubuntu 基础版本一致。`make` 优先读取 `/etc/os-release` 中的 `UBUNTU_CODENAME`（Linux Mint 也带这个字段），所以 Mint 不会用自身代号误判；若与 `args.sh` 里的 `TARGET_UBUNTU_VERSION` 不一致，会报错退出。
 
-如果要**用低版本 Mint 构建高版本 ISO**（例如基于 `noble` 的 Mint 生成 `tenacious` 镜像），把 `args.sh` 中的 `ALLOW_CROSS_VERSION_BUILD` 改为 `1`。此时版本不一致只会打印一条警告，不再终止。跨版本时请先把构建机上的 debootstrap 升到较新版本，否则它可能不认识目标 suite：
+如果要**用低版本 Mint 构建高版本 ISO**（例如基于 `noble` 的 Mint 生成 `tenacious` 镜像），在 `make customize` 弹窗的「允许跨版本构建」中选择 `yes`（即 `ALLOW_CROSS_VERSION_BUILD=1`；也可直接编辑 `args.sh`）。此时版本不一致只会打印一条警告，不再终止。跨版本时请先把构建机上的 debootstrap 升到较新版本，否则它可能不认识目标 suite：
 
 ```bash
 sudo apt update && sudo apt install --upgrade debootstrap
@@ -134,7 +135,7 @@ make bootstrap   # 检查构建环境并安装缺失依赖
 ## 目录结构
 
 - `args.sh` — 构建配置，由各脚本读取。
-- `customize.sh` — 上述 6 项配置的 whiptail 弹窗。
+- `customize.sh` — 上述 7 项配置的 whiptail 弹窗。
 - `build.sh` — 主流程：debootstrap、chroot、Live 载荷、ISO 封装、挂载清理与 deb 缓存。
 - `menuconfig.sh` — 完整 TUI 配置菜单。
 - `mods/` — 按序执行的 chroot 模块，只保留通用 Ubuntu 载荷。
