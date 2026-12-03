@@ -60,16 +60,45 @@ bootstrap: fix-perms
 	  echo "Error: Do not run as root"; \
 	  exit 1; \
 	fi
-	@if ! lsb_release -i | grep -qE "(Ubuntu|Debian|Tuxedo)"; then \
-	  echo "Error: Unsupported OS — only Ubuntu, Debian or Tuxedo allowed"; \
-	  exit 1; \
-	fi
-	@host=$$(lsb_release -cs); \
+	@# Accept Ubuntu, Debian, Tuxedo and derivatives (Linux Mint, Pop!_OS, ...).
+	@os_id=""; os_like=""; \
+	if [ -r /etc/os-release ]; then \
+	  os_id="$$( . /etc/os-release; printf '%s' "$${ID:-}" )"; \
+	  os_like="$$( . /etc/os-release; printf '%s' "$${ID_LIKE:-}" )"; \
+	fi; \
+	if [ -z "$$os_id" ] && command -v lsb_release >/dev/null 2>&1; then \
+	  os_id="$$(lsb_release -i 2>/dev/null | sed 's/.*:[[:space:]]*//' | tr '[:upper:]' '[:lower:]')"; \
+	fi; \
+	case " $$os_id $$os_like " in \
+	  *ubuntu*|*debian*|*tuxedo*) ;; \
+	  *) \
+	    message="Unsupported OS: $${os_id:-unknown}\\n\\nThis builder uses debootstrap and apt. Supported:\\n  Ubuntu, Debian, Tuxedo and derivatives (e.g. Linux Mint).\\n\\nDetected ID: $${os_id:-unknown}\\nID_LIKE: $${os_like:-none}\\n\\nRebuild on an Ubuntu/Debian-based machine."; \
+	    if command -v whiptail >/dev/null 2>&1; then \
+	      whiptail --title "Unsupported OS" --msgbox "$$message" 14 76 2>/dev/null || true; \
+	    fi; \
+	    printf '%b\\n' "$$message" >&2; \
+	    exit 1 ;; \
+	esac
+	@# Mint reports its own codename via lsb_release -cs; prefer the Ubuntu one.
+	@host=""; \
+	if [ -r /etc/os-release ]; then \
+	  host="$$( . /etc/os-release; printf '%s' "$${UBUNTU_CODENAME:-}" )"; \
+	  [ -n "$$host" ] || host="$$( . /etc/os-release; printf '%s' "$${VERSION_CODENAME:-}" )"; \
+	fi; \
+	if [ -z "$$host" ] && command -v lsb_release >/dev/null 2>&1; then \
+	  host="$$(lsb_release -cs 2>/dev/null)"; \
+	fi; \
 	target=$$(grep -oP 'export TARGET_UBUNTU_VERSION="\K[^"]+' args.sh); \
+	allow_cross=$$(grep -oP 'export ALLOW_CROSS_VERSION_BUILD="\K[^"]+' args.sh || true); \
 	if [ "$$host" != "$$target" ]; then \
-	  echo "Error: Host codename '$$host' != target '$$target'"; \
-	  echo "Build machine must run the same Ubuntu release as the target ISO."; \
-	  exit 1; \
+	  if [ "$$allow_cross" = "1" ]; then \
+	    echo "[MAKE] Warning: host codename '$$host' != target '$$target'; cross-version build allowed."; \
+	  else \
+	    echo "Error: Host codename '$$host' != target '$$target'"; \
+	    echo "Build machine must run the same Ubuntu release as the target ISO."; \
+	    echo "To override, set ALLOW_CROSS_VERSION_BUILD=1 in args.sh."; \
+	    exit 1; \
+	  fi; \
 	fi
 
 	@missing="" ; \

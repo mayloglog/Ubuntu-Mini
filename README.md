@@ -100,7 +100,17 @@ apt-cache/boot/   # 引导加载器相关包
 
 ## 构建
 
-构建机需要 Ubuntu、Debian 或 Tuxedo，且系统 codename 必须与 `args.sh` 中的 `TARGET_UBUNTU_VERSION` 一致。请以普通用户运行，并确保 `sudo` 可用。
+构建机需要 Ubuntu、Debian、Tuxedo 及其衍生版（例如 Linux Mint、Pop!_OS）。`make` 会读取 `/etc/os-release` 的 `ID` 与 `ID_LIKE` 判断发行版；如果是不支持的系统，会弹出提示框并在终端打印原因，然后终止构建。请以普通用户运行，并确保 `sudo` 可用。
+
+目标版本代号默认必须与构建机的 Ubuntu 基础版本一致。`make` 优先读取 `/etc/os-release` 中的 `UBUNTU_CODENAME`（Linux Mint 也带这个字段），所以 Mint 不会用自身代号误判；若与 `args.sh` 里的 `TARGET_UBUNTU_VERSION` 不一致，会报错退出。
+
+如果要**用低版本 Mint 构建高版本 ISO**（例如基于 `noble` 的 Mint 生成 `tenacious` 镜像），把 `args.sh` 中的 `ALLOW_CROSS_VERSION_BUILD` 改为 `1`。此时版本不一致只会打印一条警告，不再终止。跨版本时请先把构建机上的 debootstrap 升到较新版本，否则它可能不认识目标 suite：
+
+```bash
+sudo apt update && sudo apt install --upgrade debootstrap
+```
+
+构建过程中真正决定目标系统版本的是 `TARGET_UBUNTU_VERSION`（debootstrap 的 suite 与 apt 源都用它），构建机自身的版本只影响上面这道校验，所以放开后不需要改其它脚本。
 
 ```bash
 cd /path/to/AnduinOS-2

@@ -30,6 +30,11 @@ export LANGUAGE=en_US:en
 # `make customize` sets this interactively.
 export TARGET_UBUNTU_VERSION="resolute"
 
+# Set to 1 to build a different Ubuntu release than the host runs, e.g. a
+# Linux Mint based on noble producing a tenacious ISO. Keep 0 for the safe
+# default, where host and target codenames must match.
+export ALLOW_CROSS_VERSION_BUILD="0"
+
 # Ubuntu mirror used by debootstrap and the Live rootfs.
 # `make customize` writes the Ubuntu mirror URL here when you choose the
 # "Ubuntu mirror" server type; the official Ubuntu keyring signs these repos.
