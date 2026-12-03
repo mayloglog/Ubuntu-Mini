@@ -11,9 +11,18 @@ rm -rf /root/.local/share/gnome-shell/extensions || true
 rm -rf /root/.cache || true
 judge "Clean up /root/"
 
-# Clean up apt cache
+# Clean up apt cache.
+# The SquashFS export already excludes var/cache/apt/archives, so deleting the
+# downloaded .deb files here does not shrink the ISO -- it only destroys the
+# cache that build.sh preserves for the next build. When caching is enabled,
+# drop only transient apt bookkeeping and keep the .deb files.
 print_ok "Cleaning up apt cache..."
-find /var/cache/apt/archives -mindepth 1 -delete 2>/dev/null || true
+if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
+    rm -f /var/cache/apt/archives/lock 2>/dev/null || true
+    rm -rf /var/cache/apt/archives/partial 2>/dev/null || true
+else
+    find /var/cache/apt/archives -mindepth 1 -delete 2>/dev/null || true
+fi
 rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin || true
 judge "Clean up apt cache"
 

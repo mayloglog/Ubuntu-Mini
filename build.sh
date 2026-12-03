@@ -86,6 +86,10 @@ function run_chroot_live() {
     mount_folders
     setup_apt
     apply_mods
+    # Snapshot the freshly downloaded packages immediately after apt work,
+    # before the cleanup mod or any later failure can empty the archives dir.
+    # This is the authoritative cache save; clean() only re-syncs leftovers.
+    preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
     umount_folders
     prepare_live_grub_font
     export_live_payload

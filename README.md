@@ -77,7 +77,12 @@ make customize
 
 ### 保留已下载 deb 包
 
-`KEEP_DOWNLOADED_DEBS=yes` 时，构建脚本在清理上一轮 chroot 前，会先把这两个目录中的 `*.deb` 保存到：
+`KEEP_DOWNLOADED_DEBS=yes` 时，缓存会在两个层面被保护：
+
+1. **构建过程中**：`apply_mods` 装包结束后，立即把 `new_building_os/var/cache/apt/archives/` 中的 `*.deb` 快照到 `apt-cache/live/`。这一步不等到下一轮清理，所以即使构建中途失败，已下载的包也不会丢。
+2. **清理模块末尾**：`85-cleanup-mod` 在开启缓存时**不再删除** archives 里的 `.deb`（只清掉 `lock`、`partial` 等临时文件）。镜像打包本来就通过 mksquashfs 的 `-e "var/cache/apt/archives/*"` 排除该目录，所以保留这些包不会让 ISO 变大。
+
+缓存目录：
 
 ```text
 apt-cache/live/   # Live 根文件系统下载的包
@@ -90,7 +95,8 @@ apt-cache/boot/   # 引导加载器相关包
 
 - 只复用完整的 `.deb` 文件，断点处未下载完的临时文件仍然需要重新获取。
 - `apt update` 仍需要网络；该选项减少的是软件包重复下载，不是完全离线构建。
-- 设为 `no` 时，下一次构建会删除 `apt-cache/`。
+- 设为 `no` 时，`85-cleanup-mod` 会清空 archives，下一次构建也会删除 `apt-cache/`。
+- 如果某次构建结束后 `apt-cache/live/` 的体积远小于实际下载量，通常是 `85-cleanup-mod` 在缓存保存前清空了 archives——确认该模块中 `KEEP_DOWNLOADED_DEBS` 判断存在，且弹窗里确实选择了保留缓存。
 
 ## 启动时的挂载清理提示
 
