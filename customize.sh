@@ -61,6 +61,16 @@ inputbox() {
     return $rc
 }
 
+# whiptail/dialog both write --menu selection to stderr; swap the streams so
+# command substitution can capture it.
+menu_choice() {
+    local title="$1" text="$2"
+    shift 2
+    local rc=0
+    result=$("$DIALOG" --title "$title" --menu "$text" 14 78 2 "$@" 3>&1 1>&2 2>&3) || rc=$?
+    return $rc
+}
+
 find_key_url() {
     local server="$1" name="$2" candidate raw cleaned
     local candidates=(
@@ -75,7 +85,8 @@ find_key_url() {
     raw="$SCRIPT_DIR/.customize-key-raw.$$"
     cleaned="$SCRIPT_DIR/.customize-key-clean.$$"
     for candidate in "${candidates[@]}"; do
-        if curl -fsSL --max-time 20 "$candidate" -o "$raw" \
+        # 404 is expected for most candidates; keep the probing quiet.
+        if curl -fsSL --max-time 20 "$candidate" -o "$raw" 2>/dev/null \
             && gpg --batch --show-keys "$raw" >/dev/null 2>&1; then
             if ! gpg --batch --yes --dearmor --output "$cleaned" "$raw" 2>/dev/null; then
                 cp -- "$raw" "$cleaned"
@@ -103,6 +114,14 @@ display=$(printf '%s' "$result" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 
 inputbox "System version" "Version string:" "$(get TARGET_BUILD_VERSION)" || exit 0
 version=$(printf '%s' "$result" | tr -d '[:space:]')
+
+# Ubuntu codename (e.g. resolute, tenacious) selects the debootstrap suite.
+# Show the lookup hint in the prompt itself: the codename changes with each
+# release and must be checked on ubuntu.com.
+inputbox "Ubuntu codename" \
+    "Ubuntu release codename for apt sources (e.g. tenacious).\nLook it up at https://ubuntu.com/about/release-cycle" \
+    "$(get TARGET_UBUNTU_VERSION)" || exit 0
+codename=$(printf '%s' "$result" | tr -d '[:space:]')
 
 inputbox "APT server" "Custom APT server URL (empty = Ubuntu only):" "$(get CUSTOM_APT_SERVER)" || exit 0
 server=$(printf '%s' "$result" | tr -d '[:space:]')
@@ -135,12 +154,37 @@ if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
     msg "Invalid version" "Use letters, digits, dot, underscore, plus or hyphen."
     exit 1
 fi
+if [[ ! "$codename" =~ ^[a-z]+$ ]]; then
+    msg "Invalid Ubuntu codename" \
+        "Use lowercase letters only, e.g. noble or tenacious.\nLook it up at https://ubuntu.com/about/release-cycle"
+    exit 1
+fi
 if [[ -n "$server" && ! "$server" =~ ^https?://[^[:space:]]+$ ]]; then
     msg "Invalid APT server" "Enter an http:// or https:// URL, or leave it empty."
     exit 1
 fi
-key_url=""
+
+# One URL can mean two different things: a drop-in Ubuntu mirror (uses the
+# official Ubuntu keyring) or a third-party signed repository (needs a key).
+# Ask which one, so plain mirrors such as mirrors.aliyun.com/ubuntu are NOT
+# probed for artifact signing keys that do not exist.
+server_type="custom"
 if [[ -n "$server" ]]; then
+    menu_choice "APT server type" \
+        "How should this server be used?\n$server" \
+        mirror "Ubuntu mirror - replace system source, no key needed" \
+        custom "Custom signed repository - auto-import signing key" || exit 0
+    server_type="$result"
+fi
+
+key_url=""
+if [[ "$server_type" == "mirror" ]]; then
+    if ! curl -fsSL --max-time 30 -o /dev/null "$server/dists/$codename/Release" 2>/dev/null; then
+        msg "Mirror check failed" \
+            "Could not find:\n$server/dists/$codename/Release\n\nCheck the URL, and confirm the codename at https://ubuntu.com/about/release-cycle."
+        exit 1
+    fi
+elif [[ -n "$server" ]]; then
     if ! key_url=$(find_key_url "$server" "$name"); then
         msg "APT key not found" \
             "No signing key was found at the usual URLs under:\n$server\n\nUpdate APT server or place the key manually before building."
@@ -148,21 +192,34 @@ if [[ -n "$server" ]]; then
     fi
 fi
 
+DEFAULT_APT_SOURCE="http://archive.ubuntu.com/ubuntu/"
 set_val TARGET_NAME "$name"
 set_val TARGET_BUSINESS_NAME "$display"
 set_val TARGET_BUILD_VERSION "$version"
-set_val CUSTOM_APT_SERVER "$server"
-set_val CUSTOM_APT_KEY_URL "$key_url"
+# Write the codename before CUSTOM_APT_SUITE is derived from it below.
+set_val TARGET_UBUNTU_VERSION "$codename"
+if [[ "$server_type" == "mirror" ]]; then
+    set_val APT_SOURCE "$server/"
+    set_val CUSTOM_APT_SERVER ""
+    set_val CUSTOM_APT_KEY_URL ""
+else
+    set_val APT_SOURCE "$DEFAULT_APT_SOURCE"
+    set_val CUSTOM_APT_SERVER "$server"
+    set_val CUSTOM_APT_KEY_URL "$key_url"
+fi
 set_val CUSTOM_APT_REPO_PATH "artifacts/$name"
 set_val CUSTOM_APT_SUITE "$(get TARGET_UBUNTU_VERSION)-addon"
 set_val KEEP_DOWNLOADED_DEBS "$keep_value"
 
 SAVED_CHANGES=true
 cache_text=$([[ "$keep_value" == "1" ]] && printf 'yes' || printf 'no')
-if [[ -n "$key_url" ]]; then
+if [[ "$server_type" == "mirror" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nAPT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text"
+elif [[ -n "$key_url" ]]; then
+    msg "Configuration saved" \
+        "System: $display ($name) $version\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text"
 else
     msg "Configuration saved" \
-        "System: $display ($name) $version\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text"
+        "System: $display ($name) $version\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text"
 fi

@@ -24,11 +24,15 @@ export LANGUAGE=en_US:en
 # OS system information
 #==========================
 
-# Ubuntu release to debootstrap and build against.
-# Can be: jammy noble oracular plucky questing resolute
+# Ubuntu release codename to debootstrap and build against.
+# Confirm the codename at https://ubuntu.com/about/release-cycle
+# Examples: jammy noble oracular plucky questing resolute tenacious
+# `make customize` sets this interactively.
 export TARGET_UBUNTU_VERSION="resolute"
 
 # Ubuntu mirror used by debootstrap and the Live rootfs.
+# `make customize` writes the Ubuntu mirror URL here when you choose the
+# "Ubuntu mirror" server type; the official Ubuntu keyring signs these repos.
 export APT_SOURCE="http://archive.ubuntu.com/ubuntu/"
 
 # Lowercase system name. Also used as the ISO search file and hostname.

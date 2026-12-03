@@ -24,19 +24,25 @@ make customize
 
 弹窗使用 `whiptail` / `dialog` 都支持的通用输入框逐项询问，不依赖 `dialog` 专有的 `--form`。
 
-弹窗包含 5 项：
+弹窗包含 6 项：
 
 | 项目 | 对应变量 | 说明 |
 | --- | --- | --- |
 | 系统名 | `TARGET_NAME` | 小写字母/数字/点/下划线/连字符。用作主机名、ISO 搜索文件和自定义仓库默认路径。 |
 | 显示名 | `TARGET_BUSINESS_NAME` | 出现在 ISO 元数据和 Live 启动菜单中的可读名称，可含空格。 |
 | 系统版本 | `TARGET_BUILD_VERSION` | 写入 ISO 元数据，例如 `1.0.0`、`2.0.0-beta1`。 |
-| APT 服务器 | `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后会自动探测并导入签名 key。 |
+| Ubuntu 版本代号 | `TARGET_UBUNTU_VERSION` | debootstrap 使用的 suite，例如 `tenacious`。版本代号每版都变，弹窗内会提示到 https://ubuntu.com/about/release-cycle 查询；填错会导致镜像检查或 apt 更新失败。 |
+| APT 服务器 | `APT_SOURCE` / `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后需要选择用途：Ubuntu 镜像（替换系统源，无需 key）或自定义签名仓库（自动探测并导入 key）。 |
 | 保留已下载 deb 包 | `KEEP_DOWNLOADED_DEBS` | `yes`/`no`。设为 `yes` 可让中断后的构建不再重新下载 apt 包。 |
 
-### APT 服务器与自动导入 key
+### APT 服务器：镜像还是自定义仓库
 
-填写 APT 服务器后，脚本会依次尝试以下 key 地址，下载第一个有效 key，并把 dearmor 后的副本保存到 `keys/custom-archive-keyring.gpg`：
+填写 APT 服务器 URL 后会再弹出一个选择：
+
+- **Ubuntu 镜像**（例如 `http://mirrors.aliyun.com/ubuntu`）：脚本检查 `<服务器>/dists/<Ubuntu codename>/Release` 是否可访问，然后把该 URL 写入 `APT_SOURCE` 作为 debootstrap 与 Live 根文件系统的系统源。仍使用 Ubuntu 官方 keyring，**不会**探测自定义签名 key。
+- **自定义签名仓库**（例如内部 artifacts 服务器）：脚本把 URL 写入 `CUSTOM_APT_SERVER`，并自动探测签名 key。
+
+选择“自定义签名仓库”后，脚本会依次尝试以下 key 地址，下载第一个有效 key，并把 dearmor 后的副本保存到 `keys/custom-archive-keyring.gpg`：
 
 ```text
 <服务器>/artifacts/certs/<系统名>
@@ -109,7 +115,7 @@ make
 常用命令：
 
 ```bash
-make customize   # 系统名、显示名、版本、APT 服务器、deb 缓存选项
+make customize   # 系统名、显示名、版本、Ubuntu 代号、APT 服务器、deb 缓存选项
 make menuconfig  # 完整终端配置菜单
 make clean       # 清理构建产物与残留挂载
 make bootstrap   # 检查构建环境并安装缺失依赖
@@ -118,7 +124,7 @@ make bootstrap   # 检查构建环境并安装缺失依赖
 ## 目录结构
 
 - `args.sh` — 构建配置，由各脚本读取。
-- `customize.sh` — 上述 5 项配置的 whiptail 弹窗。
+- `customize.sh` — 上述 6 项配置的 whiptail 弹窗。
 - `build.sh` — 主流程：debootstrap、chroot、Live 载荷、ISO 封装、挂载清理与 deb 缓存。
 - `menuconfig.sh` — 完整 TUI 配置菜单。
 - `mods/` — 按序执行的 chroot 模块，只保留通用 Ubuntu 载荷。
