@@ -11,7 +11,7 @@ set -u
 print_ok "Bounding SPICE guest-agent shutdown latency..."
 
 drop_in_dir=/etc/systemd/system/spice-vdagentd.service.d
-drop_in="$drop_in_dir/20-anduinos-shutdown-timeout.conf"
+drop_in="$drop_in_dir/20-shutdown-timeout.conf"
 install -d -m 0755 "$drop_in_dir"
 cat > "$drop_in" <<'EOF'
 [Service]

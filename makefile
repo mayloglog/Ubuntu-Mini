@@ -1,4 +1,4 @@
-# Makefile —— AnduinOS build orchestrator
+# Makefile —— Ubuntu Live base build orchestrator
 SHELL         := /usr/bin/env bash
 .DEFAULT_GOAL := current
 
@@ -19,14 +19,13 @@ DEPS_COMMON := \
 
 # Pick arch-specific GRUB packages at run time so the same Makefile works on
 # both amd64 and arm64 build hosts. amd64 uses grub-pc-bin for its El Torito
-# image. Signed EFI payloads are ISO build inputs, independent of the host's
-# installed boot stack.
+# image. Signed EFI payloads are ISO build inputs, downloaded from Ubuntu
+# repositories and independent of the host's installed boot stack.
 DEPS_amd64 := \
   grub-pc-bin
 
 # Both architectures obtain official signed Live EFI inputs in the separate
-# Ubuntu workshop. ARM64 needs no target-EFI packages on the build host;
-# the installed rootfs independently carries the native AnduinOS boot stack.
+# Ubuntu workshop. ARM64 needs no target-EFI packages on the build host.
 DEPS_arm64 :=
 
 HOST_ARCH ?= $(shell dpkg --print-architecture)
@@ -37,11 +36,12 @@ DEPS_CROSS += qemu-user-binfmt
 endif
 DEPS := $(DEPS_COMMON) $(DEPS_$(TARGET_ARCH)) $(DEPS_CROSS)
 
-.PHONY: current clean bootstrap menuconfig buildtorrent test help
+.PHONY: current clean bootstrap menuconfig customize buildtorrent test help
 
 help:
 	@echo "Usage:"
 	@echo "  make          (or make current)   Build current language"
+	@echo "  make customize                    Set name, version, APT server and deb cache (TUI)"
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts"
 	@echo "  make bootstrap                    Validate environment and deps"
@@ -54,8 +54,8 @@ bootstrap:
 	  echo "Error: Do not run as root"; \
 	  exit 1; \
 	fi
-	@if ! lsb_release -i | grep -qE "(Ubuntu|Debian|Tuxedo|Anduin)"; then \
-	  echo "Error: Unsupported OS — only Ubuntu, Debian, Tuxedo or AnduinOS allowed"; \
+	@if ! lsb_release -i | grep -qE "(Ubuntu|Debian|Tuxedo)"; then \
+	  echo "Error: Unsupported OS — only Ubuntu, Debian or Tuxedo allowed"; \
 	  exit 1; \
 	fi
 	@host=$$(lsb_release -cs); \
@@ -68,10 +68,6 @@ bootstrap:
 
 	@missing="" ; \
 	for pkg in $(DEPS); do \
-	  if [[ "$$pkg" == grub2-common || "$$pkg" == grub-pc-bin ]] && \
-	     [[ "$$(dpkg-query -W -f='$${db:Status-Status}' anduinos-grub 2>/dev/null)" == installed ]]; then \
-	    continue; \
-	  fi; \
 	  if ! dpkg -s $$pkg >/dev/null 2>&1; then \
 	    missing="$$missing $$pkg"; \
 	  fi; \
@@ -86,6 +82,9 @@ bootstrap:
 
 menuconfig:
 	@./menuconfig.sh
+
+customize:
+	@./customize.sh
 
 current: bootstrap
 	@echo "[MAKE] Building current language..."

@@ -1,161 +1,127 @@
-<a name="anduinos-2"></a>
-# Aiursoft AnduinOS 2
+# Ubuntu 最小底座构建器（AnduinOS-2 分支）
 
-[![GPL licensed](https://img.shields.io/badge/license-GPL-blue.svg)](https://github.com/AiursoftWeb/AnduinOS-2/blob/master/LICENSE)
-[![Discussions](https://img.shields.io/badge/discussions-join-blue)](https://github.com/Anduin2017/AnduinOS/discussions)
-[![Revolt Community](https://img.shields.io/badge/Revolt-Join-fd6671?style=flat-square)](https://rvlt.gg/dPwPs8e6)
-[![Website](https://img.shields.io/website?url=https%3A%2F%2Fwww.anduinos.com%2F)](https://www.anduinos.com/)
-[![Man hours](https://manhours.aiursoft.com/r/github.com/aiursoftweb/anduinos-2.svg)](https://manhours.aiursoft.com/r/github.com/aiursoftweb/anduinos-2.html)
+本项目从 **AnduinOS-2** 分支而来，但目标已经改变：它不再生成 AnduinOS，而是生成一个**最小、可引导的 Ubuntu Live ISO**，作为后续用 [Cubic](https://cubic-wizard.github.io/) 自由定制的干净底座。
 
-<img align="right" width="100" height="100" src="./logo.svg" alt="AnduinOS logo">
+所有 AnduinOS 相关包名、品牌仓库、主题、原生安装器、Live hook 与持久化逻辑都已从当前构建链路中移除。
 
-AnduinOS is an Ubuntu-based Linux distribution designed to provide a familiar
-desktop experience for people moving to Linux.
+## 生成的镜像包含什么
 
-For the previous development line, see the
-[AnduinOS 1 repository](https://github.com/Anduin2017/AnduinOS).
+- 通过 `debootstrap --variant=minbase` 生成的最小 Ubuntu 根文件系统。
+- 少量通用 Ubuntu 组件：内核、Dracut、网络工具、apt/GPG 工具、基础硬件探测工具。
+- 通用 Live initrd：`/boot/live-initrd.img`。
+- Ubuntu 官方签名的 shim / GRUB 引导文件（BIOS 与 UEFI）。
+- 可选：来自用户自定义 APT 服务器及其签名 key 的软件包。
 
-## Overview
+默认**不包含**桌面环境、显示管理器、AnduinOS 安装器、品牌 GRUB 主题、语言包集合或持久化 overlay。
 
-### What is AnduinOS 2?
+## 自定义配置
 
-AnduinOS 2 is the live and installation ISO build system for the AnduinOS desktop distribution. This repository assembles the OS image; installable package sources are maintained separately in [AnduinOS-Packages](https://github.com/AiursoftWeb/AnduinOS-Packages).
-
-## Installation
-
-<a name="download"></a>
-Download the latest release from the [AnduinOS website](https://www.anduinos.com/).
-Installation instructions and system requirements are available in the
-[AnduinOS documentation](https://docs.anduinos.com/).
-
-![AnduinOS desktop](./screenshot.png)
-
-For a source build, use the host requirements and commands in Development. Building an ISO is separate from installing it onto a computer; follow the documentation for disk selection and installation.
-
-## Usage
-
-### Project scope
-
-This repository contains the scripts that assemble the AnduinOS live and
-installation ISO. The build starts from a minimal Ubuntu system, applies the
-ordered modifications under `mods/`, creates one Dracut Live SquashFS, and
-produces the bootable image.
-
-The image supports:
-
-- amd64 systems using BIOS or UEFI;
-- arm64 systems using UEFI;
-- Secure Boot through signed GRUB and shim packages;
-- temporary Try mode and Dracut-backed persistent USB Live mode;
-- the AnduinOS desktop and native declarative installer;
-- automated installation and desktop acceptance testing under QEMU.
-
-### Installer and live environment
-
-AnduinOS uses `anduinos-installer-beta`, its native declarative installer, and
-`anduinos-live-layers` on a non-host-only Dracut image for the live environment.
-The legacy Casper, Ubiquity, and initramfs-tools stacks are retired and are not
-included, built, or maintained by AnduinOS.
-
-## Configuration
-
-Use `make menuconfig` or edit [args.sh](args.sh) before building. The build sources that file; it is not an executable installer. Keep the variable names and structure intact. The current inputs are:
-
-| Setting | Meaning |
-| --- | --- |
-| `TARGET_UBUNTU_VERSION` | Target Ubuntu suite; the host codename must match it. |
-| `APT_SOURCE` | Ubuntu APT source used to assemble the root filesystem. |
-| `TARGET_NAME`, `TARGET_BUSINESS_NAME`, `TARGET_BUILD_VERSION` | Image identity, display name and release version embedded in build metadata. |
-| `TARGET_ARCH` | Target architecture; defaults to the host's `dpkg --print-architecture` unless provided. Supported images are amd64 and arm64. |
-| `APT_CONFIG_PACKAGE`, `APKG_SERVER`, `APKG_CERT_NAME` | AnduinOS APT configuration package, package server and signing-certificate name. |
-| `LANG_PACK_CODES`, `LANGUAGE_PACKS`, `SUPPORTED_LIVE_REGIONS` | Language packages and the locale/timezone/keyboard options offered in the live environment. |
-| `LC_ALL`, `LANG`, `LANGUAGE` | The declared English build-process locale, distinct from installed/live user locale choices. |
-| `DEBIAN_FRONTEND`, `SCRIPT_DIR` | Noninteractive package setup and the derived repository directory used by the build scripts. |
-
-[args.sh](args.sh) contains the authoritative current values and comments. Review the complete file when changing suite, architecture or package sources; a source configuration change is not a request to install the resulting image on the host.
-
-## Development
-
-<a name="building"></a>
-Building on AnduinOS is recommended. The build host must report Ubuntu,
-Debian, Tuxedo, or AnduinOS, and its release codename must match
-`TARGET_UBUNTU_VERSION` in `args.sh`.
-
-Run the build as a regular user with `sudo` access, not as root. An Internet
-connection is required; `make` checks the host and installs missing build
-dependencies before starting.
+构建前运行终端弹窗：
 
 ```bash
-git clone https://github.com/AiursoftWeb/AnduinOS-2.git
-cd AnduinOS-2
+make customize
+```
+
+弹窗包含 5 项：
+
+| 项目 | 对应变量 | 说明 |
+| --- | --- | --- |
+| 系统名 | `TARGET_NAME` | 小写字母/数字/点/下划线/连字符。用作主机名、ISO 搜索文件和自定义仓库默认路径。 |
+| 显示名 | `TARGET_BUSINESS_NAME` | 出现在 ISO 元数据和 Live 启动菜单中的可读名称，可含空格。 |
+| 系统版本 | `TARGET_BUILD_VERSION` | 写入 ISO 元数据，例如 `1.0.0`、`2.0.0-beta1`。 |
+| APT 服务器 | `CUSTOM_APT_SERVER` | 可选。留空则只使用 Ubuntu 官方源。填写后会自动探测并导入签名 key。 |
+| 保留已下载 deb 包 | `KEEP_DOWNLOADED_DEBS` | `yes`/`no`。设为 `yes` 可让中断后的构建不再重新下载 apt 包。 |
+
+### APT 服务器与自动导入 key
+
+填写 APT 服务器后，脚本会依次尝试以下 key 地址，下载第一个有效 key，并把 dearmor 后的副本保存到 `keys/custom-archive-keyring.gpg`：
+
+```text
+<服务器>/artifacts/certs/<系统名>
+<服务器>/artifacts/certs/<系统名>.asc
+<服务器>/artifacts/certs/custom
+<服务器>/apt-key.gpg
+<服务器>/public.key
+<服务器>/gpg.key
+<服务器>/key.asc
+```
+
+构建时该 key 会被复制进 chroot，并生成指向以下位置的 deb822 源：
+
+```text
+<服务器>/artifacts/<系统名>/   suite: <Ubuntu codename>-addon   component: main
+```
+
+如果服务器布局不同，可在 `make menuconfig` 的 **Repositories** 中，或直接编辑 `args.sh`，修改：
+
+- `CUSTOM_APT_KEY_URL`
+- `CUSTOM_APT_REPO_PATH`
+- `CUSTOM_APT_SUITE`
+- `CUSTOM_APT_COMPONENTS`
+
+`make menuconfig` 的 **Build Options** 也可以单独切换“保留已下载 deb 包”。
+
+### 保留已下载 deb 包
+
+`KEEP_DOWNLOADED_DEBS=yes` 时，构建脚本在清理上一轮 chroot 前，会先把这两个目录中的 `*.deb` 保存到：
+
+```text
+apt-cache/live/   # Live 根文件系统下载的包
+apt-cache/boot/   # 引导加载器相关包
+```
+
+下一次构建完成 `debootstrap` 后，再把这些 `.deb` 放回新 chroot 的 `/var/cache/apt/archives/`，apt 会直接复用它们。
+
+注意：
+
+- 只复用完整的 `.deb` 文件，断点处未下载完的临时文件仍然需要重新获取。
+- `apt update` 仍需要网络；该选项减少的是软件包重复下载，不是完全离线构建。
+- 设为 `no` 时，下一次构建会删除 `apt-cache/`。
+
+## 启动时的挂载清理提示
+
+每次执行 `make`（即运行 `./build.sh`）时，都会先弹出 whiptail 提示：
+
+- 若发现 `new_building_os/` 或 `official_ubuntu_os/` 下残留的 `sys`、`proc`、`dev`、`dev/pts`、`run` 挂载，会逐条列出，并询问是否继续清理。
+- 选择 **Yes**：卸载这些残留挂载，删除上一轮的构建目录，然后开始新构建。
+- 选择 **No**：取消本次构建，不会试图在挂载未清理的状态下继续。
+- 没有残留挂载时也会提示一次，说明没有需要清理的挂载。
+- 非交互环境（无 TTY 或 `CI` 已设置）下不会等待输入，会自动继续清理。
+
+此外，构建脚本注册了 `EXIT` trap：无论正常结束还是中途失败退出，都会再次尝试卸载本次构建创建的挂载。
+
+## 构建
+
+构建机需要 Ubuntu、Debian 或 Tuxedo，且系统 codename 必须与 `args.sh` 中的 `TARGET_UBUNTU_VERSION` 一致。请以普通用户运行，并确保 `sudo` 可用。
+
+```bash
+cd /path/to/AnduinOS-2
+make customize
 make
 ```
 
-The ISO and its SHA-256 checksum are written to `dist/`.
+产物位于 `dist/`：ISO 文件与同名 `.sha256` 校验文件。
 
-Use the configuration menu before building:
-
-```bash
-make menuconfig
-```
-
-The same settings can be edited directly in `args.sh`. They include the Ubuntu
-release, package sources, AnduinOS version, and target architecture.
-
-<a name="testing"></a>
-**Testing.**
-
-Run the complete release test from the repository root:
+常用命令：
 
 ```bash
-make test
+make customize   # 系统名、显示名、版本、APT 服务器、deb 缓存选项
+make menuconfig  # 完整终端配置菜单
+make clean       # 清理构建产物与残留挂载
+make bootstrap   # 检查构建环境并安装缺失依赖
 ```
 
-This first runs the unit tests, then selects the newest ISO in `dist/` and
-executes the installation and desktop acceptance matrix in disposable QEMU
-guests. To test a specific image:
+## 目录结构
 
-```bash
-make test ISO=/path/to/AnduinOS.iso ARCH=amd64
-```
+- `args.sh` — 构建配置，由各脚本读取。
+- `customize.sh` — 上述 5 项配置的 whiptail 弹窗。
+- `build.sh` — 主流程：debootstrap、chroot、Live 载荷、ISO 封装、挂载清理与 deb 缓存。
+- `menuconfig.sh` — 完整 TUI 配置菜单。
+- `mods/` — 按序执行的 chroot 模块，只保留通用 Ubuntu 载荷。
+- `keys/` — 自动导入的自定义仓库签名 key。
+- `apt-cache/` — 可选保留的 `.deb` 缓存。
+- `tests/` — 原 AnduinOS 验收测试，描述的是上游品牌系统，**不是本最小分支的验收标准**。
 
-See [tests/README.md](tests/README.md) for prerequisites, execution details,
-and generated evidence.
+## 许可证
 
-`make` can install host build dependencies and creates a real ISO; `make test` runs disposable VM acceptance and requires an image and the prerequisites documented in `tests/README.md`. Neither is a Markdown preview command. The Python unit tests additionally require Pillow (`PIL`), PyGObject (`gi`) and the AT-SPI 2.0 introspection library in the selected Python environment. For those existing unit tests alone, use the command invoked by the make target:
-
-```bash
-PYTHONPATH=tests python3 -m unittest discover -s tests/unit -p 'test_*.py' -q
-```
-
-Unit tests alone do not establish ISO installation or desktop acceptance. Existing test evidence is written under `test-results/`; retain the full release matrix when preparing an OS release.
-
-## Documentation
-
-<a name="documentation-and-support"></a>
-- [Documentation](https://docs.anduinos.com/)
-- [Discussions](https://github.com/Anduin2017/AnduinOS/discussions)
-- [AnduinOS 2 bug reports and feature requests](https://github.com/AiursoftWeb/AnduinOS-2/issues)
-- [Revolt community](https://rvlt.gg/dPwPs8e6)
-
-Code and documentation contributions may be submitted as pull requests to
-this repository.
-
-## How to contribute
-
-There are many ways to contribute to the project: logging bugs, submitting pull requests, reporting issues, and creating suggestions.
-
-Even if you have push rights on the repository, you should create a personal fork and create feature branches there when you need them. This keeps the main repository clean and your workflow cruft out of sight.
-
-We're also interested in your feedback on the future of this project. You can submit a suggestion or feature request through the issue tracker. To make this process more effective, we're asking that these include more information to help define them more clearly.
-
-
-
-## License
-
-This project is licensed under the GNU General Public License. See
-[LICENSE](LICENSE) for the complete license text.
-
-The open-source software included in AnduinOS is distributed in the hope that
-it will be useful, but without any warranty. See [OSS.md](OSS.md) for the
-open-source software inventory.
+本项目沿用 GNU General Public License，详见 [LICENSE](LICENSE)。镜像中包含的 Ubuntu 软件包保留各自许可证，可在镜像内 `/usr/share/doc/<package>/copyright` 查看。

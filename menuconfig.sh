@@ -1,9 +1,10 @@
 #!/bin/bash
-# menuconfig.sh — TUI for editing AnduinOS build configuration (args.sh)
+# menuconfig.sh — TUI for editing the Ubuntu base build configuration (args.sh)
 set -euo pipefail
 
 DIALOG=${DIALOG:-whiptail}
-ARGS_FILE="$(dirname "$(readlink -f "$0")")/args.sh"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+ARGS_FILE="$SCRIPT_DIR/args.sh"
 BACKUP_FILE=$(mktemp)
 SAVE_CHANGES=false
 
@@ -95,30 +96,24 @@ edit_repos() {
     while true; do
         result=""
         menubox "Repositories" "Select to edit:" \
-            "apt"       "APT mirror            [$(get APT_SOURCE)]" \
-            "apkg"      "APKG server           [$(get APKG_SERVER)]" \
-            "cert"      "APKG cert name        [$(get APKG_CERT_NAME)]" \
-            "aptcfg"    "APT config package    [$(get APT_CONFIG_PACKAGE)]" \
+            "apt"       "Ubuntu mirror         [$(get APT_SOURCE)]" \
+            "custom"    "Custom APT server     [$(get CUSTOM_APT_SERVER)]" \
+            "key"       "Custom key URL        [$(get CUSTOM_APT_KEY_URL)]" \
+            "suite"     "Custom suite          [$(get CUSTOM_APT_SUITE)]" \
             "back"      "< Back"
         case "$result" in
             apt)
-                inputbox "APT Mirror" "Ubuntu mirror URL:" "$(get APT_SOURCE)" || continue
+                inputbox "Ubuntu Mirror" "Ubuntu mirror URL:" "$(get APT_SOURCE)" || continue
                 set_val APT_SOURCE "$result" ;;
-            apkg)
-                local choice
-                choice=$($DIALOG --title "APKG Server" --menu "Choose:" 0 0 2 \
-                    "https://packages.anduinos.com"      "Production" \
-                    "https://apkg-dev.aiursoft.com"      "Development" 3>&1 1>&2 2>&3) && set_val APKG_SERVER "$choice"
-                ;;
-            cert)
-                inputbox "APKG Cert" "GPG certificate name:" "$(get APKG_CERT_NAME)" || continue
-                set_val APKG_CERT_NAME "$result" ;;
-            aptcfg)
-                local choice
-                choice=$($DIALOG --title "APT Config Package" --menu "Choose:" 0 0 2 \
-                    "anduinos-apt-config"     "Production" \
-                    "anduinos-apt-config-dev" "Development" 3>&1 1>&2 2>&3) && set_val APT_CONFIG_PACKAGE "$choice"
-                ;;
+            custom)
+                inputbox "Custom APT Server" "Leave empty to disable:" "$(get CUSTOM_APT_SERVER)" || continue
+                set_val CUSTOM_APT_SERVER "${result%/}" ;;
+            key)
+                inputbox "Custom Key URL" "Full URL of the signing key:" "$(get CUSTOM_APT_KEY_URL)" || continue
+                set_val CUSTOM_APT_KEY_URL "$result" ;;
+            suite)
+                inputbox "Custom Suite" "Repository suite:" "$(get CUSTOM_APT_SUITE)" || continue
+                set_val CUSTOM_APT_SUITE "$result" ;;
             back|"") return ;;
         esac
     done
@@ -128,14 +123,21 @@ edit_build() {
     while true; do
         result=""
         menubox "Build Options" "Select to edit:" \
-            "arch" "Target architecture   [$(get TARGET_ARCH)]" \
-            "back" "< Back"
+            "arch"  "Target architecture   [$(get TARGET_ARCH)]" \
+            "cache" "Keep downloaded .deb  [$([[ "$(get KEEP_DOWNLOADED_DEBS)" == "1" ]] && printf yes || printf no)]" \
+            "back"  "< Back"
         case "$result" in
             arch)
                 local choice
                 choice=$($DIALOG --title "Target Architecture" --menu "Choose CPU architecture:" 0 0 2 \
                     "amd64" "Intel / AMD 64-bit (x86_64)" \
                     "arm64" "ARM 64-bit (Snapdragon, Apple Silicon, Raspberry Pi)" 3>&1 1>&2 2>&3) && set_val TARGET_ARCH "$choice"
+                ;;
+            cache)
+                local keep_choice
+                keep_choice=$($DIALOG --title "Downloaded Package Cache" --menu "Keep .deb files between builds?" 0 0 2 \
+                    "1" "Yes - reuse downloaded packages after an interrupted build" \
+                    "0" "No  - discard the cache with the temporary roots" 3>&1 1>&2 2>&3) && set_val KEEP_DOWNLOADED_DEBS "$keep_choice"
                 ;;
             back|"") return ;;
         esac
@@ -147,13 +149,19 @@ edit_build() {
 # ---------------------------------------------------------------------------
 while true; do
     result=""
-    menubox "AnduinOS Build Configuration" "make menuconfig — edit args.sh" \
+    menubox "Ubuntu Base Build Configuration" "make menuconfig — edit args.sh" \
+        "custom"    "Customize base (name / version / APT key)" \
         "os"        "OS Information" \
         "repos"     "Repositories" \
         "build"     "Build Options" \
         "save"      "Save & Exit" \
         "exit"      "Exit without saving"
     case "$result" in
+        custom)
+            "$SCRIPT_DIR/customize.sh" || continue
+            SAVE_CHANGES=true
+            msg "Saved" "Custom base configuration saved to args.sh."
+            exit 0 ;;
         os)     edit_os ;;
         repos)  edit_repos ;;
         build)  edit_build ;;

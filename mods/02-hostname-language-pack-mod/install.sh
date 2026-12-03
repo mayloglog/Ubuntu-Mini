@@ -8,6 +8,11 @@ print_ok "Setting up hostname..."
 echo "$TARGET_NAME" > /etc/hostname
 judge "Set up hostname to $TARGET_NAME"
 
+if [ -z "${LANGUAGE_PACKS:-}" ]; then
+    print_ok "No language packs requested; keeping the Ubuntu base minimal."
+    exit 0
+fi
+
 print_ok "Filtering available language packs..."
 VALID_PACKAGES=()
 for pkg in $LANGUAGE_PACKS; do

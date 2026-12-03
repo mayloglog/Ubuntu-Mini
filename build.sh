@@ -12,16 +12,10 @@ export SCRIPT_DIR
 source "$SCRIPT_DIR/shared.sh"
 source "$SCRIPT_DIR/args.sh"
 
-# Do NOT derive this label from TARGET_NAME. Rufus ISO mode replaces the old
-# volume-label substring across matching boot command lines, not just CDLABEL
-# values. With label "anduinos", FAT label uppercasing also turns
-# rd.anduinos.live=1 into rd.ANDUINOS.live=1. Our case-sensitive Live hooks then
-# skip BOTH media verification and Live-user setup, leaving a GDM login prompt.
-# "ANDUINOS" alone is not sufficient: a custom USB label would also rewrite
-# ANDUINOS-PERSIST. Keep the media label distinct from parameter names and the
-# persistence label; changing the USB label must only change media references.
-# Regression coverage: make test TEST_ARGS="--live-usb-only --no-tui".
-LIVE_MEDIA_LABEL="AOS_LIVE"
+# Keep the volume label fixed and generic. Rufus ISO mode rewrites matching
+# boot-command substrings, so the label must not overlap with kernel parameters
+# or with user-supplied system names.
+LIVE_MEDIA_LABEL="UBUNTU_LIVE"
 
 # Reject unsupported targets before starting either build workshop.
 case "$TARGET_ARCH" in
@@ -38,8 +32,32 @@ function bind_signal() {
     judge "Bind signal"
 }
 
+function preserve_deb_cache() {
+    local root="$1" dest="$2"
+    [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
+    local archives="$root/var/cache/apt/archives"
+    [[ -d "$archives" ]] || return 0
+    sudo mkdir -p "$dest"
+    sudo find "$archives" -maxdepth 1 -type f -name '*.deb' \
+        -exec cp -a -t "$dest" {} + 2>/dev/null || true
+}
+
+function restore_deb_cache() {
+    local root="$1" src="$2"
+    [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
+    [[ -d "$src" ]] || return 0
+    sudo mkdir -p "$root/var/cache/apt/archives"
+    sudo find "$src" -maxdepth 1 -type f -name '*.deb' \
+        -exec cp -a -t "$root/var/cache/apt/archives" {} + 2>/dev/null || true
+}
+
 function clean() {
     print_ok "Cleaning up previous build..."
+    preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live" || true
+    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
+    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" != "1" ]]; then
+        sudo rm -rf "$APT_CACHE_DIR" || true
+    fi
     sudo umount new_building_os/sys || sudo umount -lf new_building_os/sys || true
     sudo umount new_building_os/proc || sudo umount -lf new_building_os/proc || true
     sudo umount new_building_os/dev || sudo umount -lf new_building_os/dev || true
@@ -58,25 +76,27 @@ function prepare_iso_directory() {
 # Contract: prepare_iso_directory has created the shared image/ output tree.
 # On success, this workshop has unmounted new_building_os and exported:
 #   image/LiveOS/{rootfs.squashfs,vmlinuz,initrd,filesystem.manifest,filesystem.size}
-#   image/boot/grub/fonts/anduinos-unicode-16.pf2
-#   image/boot/grub/themes/anduinos-hyperfluent/
-# We require the completed system to provide its kernel symlink, the dedicated
-# /boot/anduinos-live-initrd.img and the packaged GRUB theme. Only this workshop
-# knows those rootfs paths; build_iso consumes the exported files.
-function run_chroot_anduinos() {
+#   image/boot/grub/fonts/unicode-16.pf2
+# We require the completed system to provide its kernel symlink and the
+# dedicated /boot/live-initrd.img. No branded GRUB theme is used. Only this
+# workshop knows those rootfs paths; build_iso consumes the exported files.
+function run_chroot_live() {
     download_base_system
     mount_folders
     setup_apt
-    apply_anduinos_mods
+    apply_mods
     umount_folders
     prepare_live_grub_font
-    prepare_live_grub_theme
-    export_anduinos_payload
+    export_live_payload
 }
 
 function download_base_system() {
-    # Early mods need dbus-uuidgen; anduinos-core-system selects the suite's bus daemon.
+    # Early mods need dbus-uuidgen; the Ubuntu base supplies dbus-bin.
     bootstrap_ubuntu_root "$SCRIPT_DIR/new_building_os" ca-certificates,wget,dbus-bin
+    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
+        restore_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
+        print_ok "Restored cached .deb files into the Live root"
+    fi
 }
 
 # Shared bootstrap only; package sources and workshop actions remain explicit.
@@ -150,50 +170,52 @@ function mount_folders() {
 }
 
 function setup_apt() {
-    configure_ubuntu_sources "$SCRIPT_DIR/new_building_os"
+    local root="$SCRIPT_DIR/new_building_os"
+    configure_ubuntu_sources "$root"
 
-    print_ok "Setting up AnduinOS APKG apt source in chroot..."
+    if [[ -n "${CUSTOM_APT_SERVER:-}" ]]; then
+        local key_url="${CUSTOM_APT_KEY_URL:-${CUSTOM_APT_SERVER%/}/artifacts/certs/$TARGET_NAME}"
+        local keyring="custom-archive-keyring.gpg"
+        local repo_path="${CUSTOM_APT_REPO_PATH:-artifacts/$TARGET_NAME}"
 
-    local keyring_path="new_building_os/usr/share/keyrings/anduinos-archive-keyring.gpg"
-    local cert_url="$APKG_SERVER/artifacts/certs/$APKG_CERT_NAME"
+        print_ok "Adding custom APT key ..."
+        sudo mkdir -p "$root/usr/share/keyrings"
+        local key_file="${CUSTOM_APT_KEY_FILE:-$SCRIPT_DIR/keys/custom-archive-keyring.gpg}"
+        if [[ -f "$key_file" ]]; then
+            sudo cp "$key_file" "$root/usr/share/keyrings/$keyring"
+        else
+            print_warn "Stored key not found; downloading from $key_url"
+            curl --fail --show-error --location "$key_url" | \
+                sed '1s/^\xEF\xBB\xBF//' | \
+                gpg --dearmor | \
+                sudo tee "$root/usr/share/keyrings/$keyring" > /dev/null
+        fi
+        judge "Add custom APT key"
 
-    print_ok "Downloading GPG keyring from $cert_url ..."
-    sudo mkdir -p new_building_os/usr/share/keyrings
-    curl --fail --show-error --location "$cert_url" | \
-        sed '1s/^\xEF\xBB\xBF//' | \
-        gpg --dearmor | \
-        sudo tee "$keyring_path" > /dev/null
-    judge "Download and dearmor keyring"
-
-    print_ok "Generating anduinos.sources for $APKG_SERVER (suite: $TARGET_UBUNTU_VERSION-addon)..."
-    sudo mkdir -p new_building_os/etc/apt/sources.list.d
-    sudo tee new_building_os/etc/apt/sources.list.d/anduinos.sources > /dev/null <<EOF
+        print_ok "Generating custom.sources for $CUSTOM_APT_SERVER ..."
+        sudo tee "$root/etc/apt/sources.list.d/custom.sources" > /dev/null <<EOF
 Types: deb
-URIs: $APKG_SERVER/artifacts/anduinos/
-Suites: $TARGET_UBUNTU_VERSION-addon
-Components: main
+URIs: ${CUSTOM_APT_SERVER%/}/$repo_path
+Suites: ${CUSTOM_APT_SUITE:-$TARGET_UBUNTU_VERSION-addon}
+Components: ${CUSTOM_APT_COMPONENTS:-main}
 Architectures: $TARGET_ARCH
-Signed-By: /usr/share/keyrings/anduinos-archive-keyring.gpg
+Signed-By: /usr/share/keyrings/$keyring
 EOF
-    judge "Generate sources"
-
-    print_ok "Enabling apt recommends in chroot..."
-    echo 'APT::Install-Recommends "true";' | sudo tee new_building_os/etc/apt/apt.conf.d/99-enable-recommends > /dev/null
-    judge "Enable apt recommends"
+        judge "Generate custom APT source"
+    else
+        print_ok "No custom APT server configured; using Ubuntu repositories only."
+    fi
 
     print_ok "Running apt update in chroot..."
-    sudo chroot new_building_os apt update
+    sudo chroot "$root" apt update
     judge "Apt update in chroot"
 
-    # Upgrade base system BEFORE mods run.  Swap packages (mod 01)
-    # must not be visible to this upgrade — apt would try to
-    # "normalize" them back to Ubuntu's lower version and fail.
     print_ok "Upgrading base system packages..."
-    sudo chroot new_building_os apt -y upgrade
+    sudo chroot "$root" apt -y upgrade
     judge "Upgrade base system"
 }
 
-function apply_anduinos_mods() {
+function apply_mods() {
     print_ok "Running install_all_mods.sh in new_building_os..."
     print_warn "============================================"
     print_warn "   The following will run in chroot ENV!"
@@ -232,25 +254,14 @@ function prepare_live_grub_font() {
         image/boot/grub/fonts
     grub-mkfont \
         --size="16" \
-        --output="image/isolinux/anduinos-unicode-16.pf2" \
+        --output="image/isolinux/unicode-16.pf2" \
         "/usr/share/fonts/opentype/unifont/unifont.otf"
-    cp "image/isolinux/anduinos-unicode-16.pf2" \
-        "image/boot/grub/fonts/anduinos-unicode-16.pf2"
+    cp "image/isolinux/unicode-16.pf2" \
+        "image/boot/grub/fonts/unicode-16.pf2"
     judge "Prepare readable Live GRUB font"
 }
 
-function prepare_live_grub_theme() {
-    local source_dir="new_building_os/usr/share/grub/themes/anduinos-hyperfluent"
-    if [ ! -s "$source_dir/theme.txt" ] || [ ! -s "$source_dir/background.png" ] || [ ! -s "$source_dir/live-grub.cfg" ]; then
-        print_error "Installed GRUB theme package is incomplete: $source_dir"
-        exit 1
-    fi
-    mkdir -p image/boot/grub/themes
-    cp -r "$source_dir" image/boot/grub/themes/
-    judge "Copy packaged GRUB theme to Live ISO"
-}
-
-function export_anduinos_payload() {
+function export_live_payload() {
     local REAL_VMLINUZ REAL_INITRD filesystem_size
     # Copy the kernel and the separately-built non-host-only Live initrd.
     print_ok "Copying the Dracut Live boot artifacts to /LiveOS..."
@@ -258,7 +269,7 @@ function export_anduinos_payload() {
     # current kernel, so we never pick a stale one left behind by apt.
     REAL_VMLINUZ=$(readlink -f new_building_os/vmlinuz 2>/dev/null)
     [ -f "$REAL_VMLINUZ" ] || REAL_VMLINUZ=$(readlink -f new_building_os/boot/vmlinuz 2>/dev/null)
-    REAL_INITRD="new_building_os/boot/anduinos-live-initrd.img"
+    REAL_INITRD="new_building_os/boot/live-initrd.img"
     sudo cp "$REAL_VMLINUZ" image/LiveOS/vmlinuz
     sudo cp "$REAL_INITRD" image/LiveOS/initrd
     judge "Copy kernel files"
@@ -277,7 +288,7 @@ function export_anduinos_payload() {
         -e "var/cache/apt/archives/*" \
         -e "tmp/*" \
         -e "tmp/.*" \
-        -e "boot/anduinos-live-initrd.img" \
+        -e "boot/live-initrd.img" \
         -e "swapfile"
     judge "Compress rootfs"
 
@@ -294,10 +305,14 @@ function export_anduinos_payload() {
 # build_iso copies these files into efiboot.img and removes the staging folder.
 # official_ubuntu_os uses only Ubuntu sources; boot packages are downloaded and
 # extracted, not installed. Neither this root nor its APT cache enters the ISO
-# or the AnduinOS squashfs. No AnduinOS rootfs contents are required here.
+# or the Live squashfs. No branded rootfs contents are required here.
 function run_chroot_ubuntu() {
     local target_root="$SCRIPT_DIR/official_ubuntu_os"
     bootstrap_ubuntu_root "$target_root" ca-certificates
+    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
+        restore_deb_cache "$target_root" "$APT_CACHE_DIR/boot"
+        print_ok "Restored cached .deb files into the bootloader root"
+    fi
     configure_ubuntu_sources "$target_root"
     sudo chroot "$target_root" apt-get update
     download_live_efi \
@@ -316,7 +331,7 @@ function download_live_efi() (
         arm64) efi_suffix=aa64; grub_platform=arm64 ;;
         *) echo "Unsupported Live EFI architecture: $target_arch" >&2; exit 1 ;;
     esac
-    scratch=$(mktemp -d "$target_root/tmp/anduinos-live-efi.XXXXXX")
+    scratch=$(mktemp -d "$target_root/tmp/ubuntu-live-efi.XXXXXX")
     trap 'rm -rf -- "$scratch"' EXIT
 
     # Use only target Ubuntu sources, as the build user rather than root.
@@ -337,53 +352,14 @@ function download_live_efi() (
 )
 
 function generate_live_grub_config() {
-    local try_text="Try or Install $TARGET_BUSINESS_NAME"
-    local togo_text="$TARGET_BUSINESS_NAME To Go (Persistent on USB)"
-    # Our Live checker owns media verification; do not enable rd.live.check.
-    local live_boot_args="root=live:CDLABEL=$LIVE_MEDIA_LABEL rd.live.dir=LiveOS rd.live.squashimg=rootfs.squashfs rd.overlay rd.anduinos.live=1"
-    local verified_boot_args="$live_boot_args rd.anduinos.media-check=1"
-    local regional_entries=""
-    local region_count=0
-    local code label timezone keyboard extra
-
-    # The Live region is only a boot-time default; it does not constrain the installer.
-    while IFS='|' read -r code label timezone keyboard extra; do
-        [[ -n $code ]] || continue
-        if [[ -z $label || -z $timezone || -z $keyboard || -n $extra ]]; then
-            printf 'Invalid Live regional policy entry: %s\n' "$code" >&2
-            return 1
-        fi
-        case "$code:$timezone:$keyboard" in
-            *[!A-Za-z0-9_+./:@-]*)
-                printf 'Unsafe Live regional policy entry: %s\n' "$code" >&2
-                return 1
-                ;;
-        esac
-        case "$label" in
-            *\"*|*\\*|*\$*)
-                printf 'Unsafe Live GRUB label: %s\n' "$label" >&2
-                return 1
-                ;;
-        esac
-        region_count=$((region_count + 1))
-        regional_entries="$regional_entries
-    menuentry \"$label\" --class lang {
-        set gfxpayload=auto
-        linux   /LiveOS/vmlinuz $verified_boot_args locale=$code.UTF-8 timezone=$timezone systemd.timezone=$timezone rd.anduinos.keyboard=$keyboard quiet splash ---
-        initrd  /LiveOS/initrd
-    }"
-    done <<< "$SUPPORTED_LIVE_REGIONS"
-    if ((region_count != 29)); then
-        printf 'Live regional policy must contain exactly 29 entries\n' >&2
-        return 1
-    fi
+    local try_text="Try $TARGET_BUSINESS_NAME"
+    local live_boot_args="root=live:CDLABEL=$LIVE_MEDIA_LABEL rd.live.dir=LiveOS rd.live.squashimg=rootfs.squashfs rd.live.overlay"
 
     cat <<EOF
 search --set=root --file /$TARGET_NAME
 
 # BIOS firmware can pick 640x480 for "auto" even when larger VBE modes work.
 # Prefer a readable menu there, but retain auto for older BIOS implementations.
-# UEFI keeps the same automatic policy as an installed AnduinOS system.
 if [ "\$grub_platform" = "pc" ]; then
     set gfxmode=1024x768,800x600,auto
 else
@@ -396,57 +372,32 @@ else
 fi
 insmod gfxterm
 insmod font
-set theme_font_ready=0
 if loadfont unicode ; then
-    set theme_font_ready=1
     terminal_output gfxterm
-elif loadfont /boot/grub/fonts/anduinos-unicode-16.pf2 ; then
-    set theme_font_ready=1
+elif loadfont /boot/grub/fonts/unicode-16.pf2 ; then
     terminal_output gfxterm
-elif loadfont /isolinux/anduinos-unicode-16.pf2 ; then
-    set theme_font_ready=1
+elif loadfont /isolinux/unicode-16.pf2 ; then
     terminal_output gfxterm
-fi
-if [ -f /boot/grub/themes/anduinos-hyperfluent/live-grub.cfg ]; then
-    source /boot/grub/themes/anduinos-hyperfluent/live-grub.cfg
 fi
 
 set default="0"
 set timeout=10
 
-submenu "$try_text" --class anduinos {
-$regional_entries
+menuentry "$try_text" --class ubuntu {
+    set gfxpayload=auto
+    linux   /LiveOS/vmlinuz $live_boot_args quiet splash ---
+    initrd  /LiveOS/initrd
 }
 
 submenu "Advanced Options..." --class recovery {
     menuentry "$try_text (Safe Graphics)" --class driver {
         set gfxpayload=auto
-        linux   /LiveOS/vmlinuz $verified_boot_args nomodeset ---
+        linux   /LiveOS/vmlinuz $live_boot_args nomodeset ---
         initrd  /LiveOS/initrd
     }
     menuentry "$try_text (Console Compatibility)" --class recovery {
         set gfxpayload=auto
-        linux   /LiveOS/vmlinuz $verified_boot_args quiet splash console=tty0 ---
-        initrd  /LiveOS/initrd
-    }
-    menuentry "$try_text (Skip Media Check)" --class recovery {
-        set gfxpayload=auto
-        linux   /LiveOS/vmlinuz $live_boot_args quiet splash ---
-        initrd  /LiveOS/initrd
-    }
-    menuentry "$togo_text" --class anduinos {
-        # Optical media cannot hold a writable persistence partition.
-        insmod regexp
-        if regexp '^cd[0-9]+$' "\$root"; then
-            clear
-            echo 'AnduinOS To Go requires a USB drive written in DD mode with unallocated space after the image.'
-            echo 'This boot medium is not supported. Powering off in 15 seconds.'
-            sleep 15
-            insmod halt
-            halt
-        fi
-        set gfxpayload=auto
-        linux   /LiveOS/vmlinuz root=live:CDLABEL=$LIVE_MEDIA_LABEL rd.live.dir=LiveOS rd.live.squashimg=rootfs.squashfs rd.overlay=LABEL=ANDUINOS-PERSIST rd.live.overlay.cowfs=ext4 rd.anduinos.live=1 rd.anduinos.media-check=1 quiet splash ---
+        linux   /LiveOS/vmlinuz $live_boot_args quiet splash console=tty0 ---
         initrd  /LiveOS/initrd
     }
 }
@@ -470,7 +421,7 @@ function prepare_live_efi() (
     media_label=$3
     scratch=$(mktemp -d)
     trap 'rm -rf -- "$scratch"' EXIT
-    printf 'search --no-floppy --label --set=anduinos_iso %s\nset prefix=($anduinos_iso)/boot/grub\nconfigfile $prefix/grub.cfg\n' \
+    printf 'search --no-floppy --label --set=ubuntu_iso %s\nset prefix=($ubuntu_iso)/boot/grub\nconfigfile $prefix/grub.cfg\n' \
         "$media_label" > "$scratch/grub.cfg"
     mmd -i "$image" ::/EFI ::/EFI/BOOT
     mcopy -i "$image" "$loaders"/* ::/EFI/BOOT/
@@ -507,7 +458,7 @@ EOF
     cat << EOF > image/README.md
 # $TARGET_BUSINESS_NAME $TARGET_BUILD_VERSION
 
-$TARGET_BUSINESS_NAME is a custom Ubuntu-based Linux distribution that offers a familiar and easy-to-use experience for anyone moving to Linux.
+This is a minimal Ubuntu Live base intended for further customization with Cubic.
 
 This image is built with the following configurations:
 
@@ -516,23 +467,18 @@ This image is built with the following configurations:
 
 ## Licensing and source code
 
-$TARGET_BUSINESS_NAME includes components under different licenses. Our [ISO build scripts](https://github.com/AiursoftWeb/AnduinOS-2) are licensed under [GPLv3](https://github.com/AiursoftWeb/AnduinOS-2/blob/master/LICENSE), except where otherwise stated. Other components retain their respective licenses; including them in this image does not place the entire operating system under GPLv3.
+The image contains Ubuntu packages and optional packages from the configured
+custom APT server. Each package keeps its own license; see
+\`/usr/share/doc/<package>/copyright\` inside the Live system and
+\`/usr/share/common-licenses/\` for common license texts.
 
-The [package manifest](LiveOS/filesystem.manifest) is generated automatically from this image and lists its installed package names and versions.
-
-After booting the live system or installing it, consult \`/usr/share/doc/<package>/copyright\` for each package's copyright and license notices, and \`/usr/share/common-licenses/\` for common license texts.
-
-Our [package sources and build recipes](https://github.com/AiursoftWeb/AnduinOS-Packages) are public. See the existing [source and license references](https://github.com/AiursoftWeb/AnduinOS-2/blob/master/OSS.md#obtaining-source-code-for-a-release) for guidance on obtaining corresponding source for a release.
-
-## Privacy
-
-See our [privacy statement](https://www.anduinos.com/privacy.html) for the distinction between operating-system telemetry, website logs, and third-party network services.
+The [package manifest](LiveOS/filesystem.manifest) is generated automatically
+from this image and lists its installed package names and versions.
 
 ## Please verify the checksum!!!
 
-To verify the integrity of the image, you can calculate the md5sum of the image and compare it with the value in the file \`md5sum.txt\`.
-
-To do this, run the following command in the terminal:
+To verify the integrity of the image, calculate the md5sum of the image and
+compare it with the value in \`md5sum.txt\`:
 
 \`\`\`bash
 md5sum -c md5sum.txt | grep -v 'OK'
@@ -543,10 +489,6 @@ No output indicates that the image is correct.
 ## How to use
 
 Press F12 to enter the boot menu when you start your computer. Select the USB drive to boot from.
-
-## More information
-
-For detailed instructions, please visit the [$TARGET_BUSINESS_NAME documentation](https://docs.anduinos.com/Install/System-Requirements.html).
 EOF
 
     pushd image
@@ -592,7 +534,7 @@ EOF
     # mutable config, not all .cfg files or any system payload. Kernel, initrd,
     # SquashFS and package manifest remain checked; whole-ISO/DD checks still
     # cover this config as well. This exception does not fix mangled boot keys:
-    # media verification cannot run if rd.anduinos.live itself was rewritten.
+    # mutable GRUB config, not the kernel, initrd or root filesystem.
     sudo /bin/bash -c 'find . -type f ! -name md5sum.txt ! -name bios.img ! -name efiboot.img ! -path ./isolinux/grub.cfg -print0 | xargs -0 md5sum > md5sum.txt'
     judge "Create md5sum.txt"
 
@@ -675,24 +617,61 @@ function umount_on_exit() {
     judge "Unmount filesystems before exit"
 }
 
+function find_stale_mounts() {
+    local root sub
+    for root in new_building_os official_ubuntu_os; do
+        for sub in sys proc dev/pts dev run; do
+            if [[ -e "$root/$sub" ]] && mountpoint -q "$root/$sub" 2>/dev/null; then
+                printf '%s\n' "$root/$sub"
+            fi
+        done
+    done
+}
+
+function prompt_startup_cleanup() {
+    local mounts message reply
+    mounts=$(find_stale_mounts)
+    if [[ -n "$mounts" ]]; then
+        message="Stale build mounts detected:\n\n$mounts\n\nThey will be unmounted and previous build directories removed before the build starts. Continue?"
+    else
+        message="No stale build mounts were found.\nPrevious build directories will still be removed. Continue?"
+    fi
+
+    if [[ -t 0 && -z "${CI:-}" ]] && command -v whiptail >/dev/null 2>&1; then
+        if ! whiptail --title "Build cleanup" --yesno "$message" 18 76; then
+            print_error "Cancelled by user."
+            exit 1
+        fi
+    elif [[ -t 0 && -z "${CI:-}" ]]; then
+        printf '%b\n' "$message"
+        read -r -p "Continue? [Y/n] " reply
+        if [[ "$reply" =~ ^[Nn] ]]; then
+            print_error "Cancelled by user."
+            exit 1
+        fi
+    else
+        print_ok "Non-interactive build: continuing with cleanup."
+    fi
+}
+
 # Business call tree (in execution order; shell commands and logging omitted):
 # main
+# ├── prompt_startup_cleanup [asks before cleaning stale mounts]
 # ├── bind_signal
 # │   └── umount_on_exit [registered EXIT callback, runs on exit]
-# ├── clean
+# ├── clean [preserves cached .deb files when enabled]
 # ├── prepare_iso_directory
-# ├── run_chroot_anduinos -> image/LiveOS payload + GRUB font/theme
+# ├── run_chroot_live -> image/LiveOS payload + GRUB font
 # │   ├── download_base_system
 # │   │   └── bootstrap_ubuntu_root -> new_building_os/
 # │   ├── mount_folders
 # │   ├── setup_apt
 # │   │   └── configure_ubuntu_sources
-# │   ├── apply_anduinos_mods
-# │   │   └── /root/mods/install_all_mods.sh [inside AnduinOS chroot]
+# │   ├── apply_mods
+# │   │   └── /root/mods/install_all_mods.sh [inside Live chroot]
 # │   ├── umount_folders
 # │   ├── prepare_live_grub_font
-# │   ├── prepare_live_grub_theme
-# │   └── export_anduinos_payload -> squashfs, kernel, initrd, manifest, size
+# │   └── export_live_payload -> squashfs, kernel, initrd, manifest, size
 # ├── run_chroot_ubuntu -> image/isolinux/live-efi/ official signed bootloaders
 # │   ├── bootstrap_ubuntu_root -> official_ubuntu_os/
 # │   ├── configure_ubuntu_sources
@@ -703,10 +682,11 @@ function umount_on_exit() {
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     cd "$SCRIPT_DIR"
+    prompt_startup_cleanup
     bind_signal
     clean
     prepare_iso_directory
-    run_chroot_anduinos
+    run_chroot_live
     run_chroot_ubuntu
     build_iso
     echo "$0 - Build completed."

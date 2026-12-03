@@ -8,16 +8,15 @@ print_ok "Building the dedicated non-host-only Dracut Live initrd..."
 kernel_version=$(find /lib/modules -mindepth 1 -maxdepth 1 -type d \
     -printf '%f\n' | sort -V | tail -n 1)
 
-live_initrd=/boot/anduinos-live-initrd.img
-# Plymouth's UseSimpledrm default only pulls in the firmware framebuffer driver.
-# Include lightweight VM display drivers early to avoid repositioning the splash
-# at switch-root. The full drm module also pulls in large physical-GPU firmware;
-# leave those drivers in the Live rootfs, as before. This is only the Live initrd.
+live_initrd=/boot/live-initrd.img
+# Generic Ubuntu Live initrd: no vendor-specific Dracut modules. Keep the
+# lightweight VM display drivers early so the console is usable in QEMU and
+# desktop hypervisors without pulling in physical-GPU firmware.
 dracut \
     --force \
     --no-hostonly \
     --no-hostonly-cmdline \
-    --add "dmsquash-live dmsquash-live-autooverlay overlayfs anduinos-live-layers" \
+    --add "dmsquash-live dmsquash-live-autooverlay overlayfs" \
     --add-drivers "loop squashfs overlay virtio_gpu qxl bochs vmwgfx vboxvideo" \
     "$live_initrd" \
     "$kernel_version"
