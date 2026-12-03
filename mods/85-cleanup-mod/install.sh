@@ -49,7 +49,18 @@ judge "Truncate machine id"
 # installed machines retain administrator-selected SSH state across upgrades
 # and preset-all operations.
 print_ok "Disabling Secure Shell listeners in the Live image..."
-systemctl disable ssh.service ssh.socket
+# Minimal bases may not ship openssh at all; `systemctl disable` then fails
+# with "Unit ssh.service does not exist" and, under set -e, aborts the build.
+# Check the unit files directly (reliable inside a chroot where systemd is not
+# PID 1), disable only those present, and never fail on a missing service.
+for unit in ssh.service ssh.socket; do
+    if [[ -e "/etc/systemd/system/$unit" ]] \
+        || [[ -e "/run/systemd/system/$unit" ]] \
+        || [[ -e "/lib/systemd/system/$unit" ]] \
+        || [[ -e "/usr/lib/systemd/system/$unit" ]]; then
+        systemctl disable "$unit" >/dev/null 2>&1 || true
+    fi
+done
 judge "Disable Live Secure Shell listeners"
 
 # SSH host keys identify one machine and must never be cloned through the
