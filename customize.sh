@@ -124,7 +124,7 @@ version=$(printf '%s' "$result" | tr -d '[:space:]')
 # Show the lookup hint in the prompt itself: the codename changes with each
 # release and must be checked on ubuntu.com.
 inputbox "Ubuntu codename" \
-    "Ubuntu release codename for apt sources (e.g. tenacious).\nLook it up at https://ubuntu.com/about/release-cycle" \
+    "Ubuntu release codename for apt sources (e.g. tenacious).\nLook it up at https://launchpad.net/ubuntu/" \
     "$(get TARGET_UBUNTU_VERSION)" || exit 0
 codename=$(printf '%s' "$result" | tr -d '[:space:]')
 
@@ -190,7 +190,7 @@ if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
 fi
 if [[ ! "$codename" =~ ^[a-z]+$ ]]; then
     msg "Invalid Ubuntu codename" \
-        "Use lowercase letters only, e.g. noble or tenacious.\nLook it up at https://ubuntu.com/about/release-cycle"
+        "Use lowercase letters only, e.g. noble or tenacious.\nLook it up at https://launchpad.net/ubuntu/"
     exit 1
 fi
 if [[ -n "$server" && ! "$server" =~ ^https?://[^[:space:]]+$ ]]; then
@@ -215,7 +215,7 @@ key_url=""
 if [[ "$server_type" == "mirror" ]]; then
     if ! curl -fsSL --max-time 30 -o /dev/null "$server/dists/$codename/Release" 2>/dev/null; then
         msg "Mirror check failed" \
-            "Could not find:\n$server/dists/$codename/Release\n\nCheck the URL, and confirm the codename at https://ubuntu.com/about/release-cycle."
+            "Could not find:\n$server/dists/$codename/Release\n\nCheck the URL, and confirm the codename at https://launchpad.net/ubuntu/."
         exit 1
     fi
 elif [[ -n "$server" ]]; then
