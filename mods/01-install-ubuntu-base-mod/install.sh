@@ -18,7 +18,7 @@ apt install -y --no-install-recommends \
     initramfs-tools-core \
     casper \
     distro-info-data \
-    lsb-release-minimal \
+    lsb-release \
     kmod \
     lvm2 \
     iproute2 \
