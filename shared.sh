@@ -18,23 +18,25 @@ export WARNING="${Yellow}[ WARN ]${Font}"
 #==========================
 # whiptail / newt dialog palette
 #==========================
-# Gray background with white text for every dialog element; selected listbox
-# rows and action buttons use white text on blue so OK/Cancel stay visible.
-# Exported so every script that sources shared.sh gets the same look for
-# --yesno/--msgbox/--menu prompts.
+# Gray background with white text for normal dialog elements. Newt/whiptail
+# uses actlistbox/actsellistbox/actbutton for the focused item, not
+# "listboxselected"; using the wrong key leaves every row looking identical.
+# Focused rows are blue, the active row/button is cyan, and OK/Cancel stay blue.
 export NEWT_COLORS='
 root=white,gray
 window=white,gray
 border=white,gray
-title=boldwhite,gray
+title=white,gray
 textbox=white,gray
 button=white,blue
-actbutton=boldwhite,blue
+actbutton=white,cyan
 compactbutton=white,blue
 checkbox=white,gray
-checkselected=boldwhite,gray
+actcheckbox=white,blue
 listbox=white,gray
-listboxselected=white,blue
+actlistbox=white,blue
+sellistbox=white,blue
+actsellistbox=white,cyan
 label=white,gray
 '
 
