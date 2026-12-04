@@ -140,10 +140,16 @@ edit_build() {
                     "arm64" "ARM 64-bit (Snapdragon, Apple Silicon, Raspberry Pi)" 3>&1 1>&2 2>&3) && set_val TARGET_ARCH "$choice"
                 ;;
             cache)
-                local keep_choice
-                keep_choice=$($DIALOG --title "Downloaded Package Cache" --menu "Keep .deb files between builds?" 0 0 2 \
-                    "1" "Yes - reuse downloaded packages after an interrupted build" \
-                    "0" "No  - discard the cache with the temporary roots" 3>&1 1>&2 2>&3) && set_val KEEP_DOWNLOADED_DEBS "$keep_choice"
+                local yn
+                inputbox "Downloaded Package Cache" \
+                    "Keep downloaded .deb files between builds?\n\nCurrent: $([[ "$(get KEEP_DOWNLOADED_DEBS)" == "1" ]] && printf yes || printf no).\nEnter y or n (default: y):" \
+                    "y" || continue
+                yn=$(printf '%s' "$result" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+                case "$yn" in
+                    y|yes) set_val KEEP_DOWNLOADED_DEBS 1 ;;
+                    n|no)  set_val KEEP_DOWNLOADED_DEBS 0 ;;
+                    *) msg "Invalid input" "Enter y or n." ;;
+                esac
                 ;;
             comp)
                 local comp_choice
@@ -164,7 +170,7 @@ edit_build() {
 # ---------------------------------------------------------------------------
 while true; do
     result=""
-    menubox "Ubuntu Base Build Configuration" "make menuconfig — edit args.sh" \
+    menubox "Ubuntu Base Build Configuration" "$DIALOG_KEYS_HINT\n\nmake menuconfig — edit args.sh" \
         "custom"    "Customize base (name / version / APT key)" \
         "os"        "OS Information" \
         "repos"     "Repositories" \

@@ -18,27 +18,48 @@ export WARNING="${Yellow}[ WARN ]${Font}"
 #==========================
 # whiptail / newt dialog palette
 #==========================
-# Gray background with white text for normal dialog elements. Newt/whiptail
-# uses actlistbox/actsellistbox/actbutton for the focused item, not
-# "listboxselected"; using the wrong key leaves every row looking identical.
-# Focused rows are blue, the active row/button is cyan, and OK/Cancel stay blue.
+# High-contrast palette: dark background with bright text, and inverted
+# (light background / dark text) for the focused item. Newt/whiptail uses
+# act* color sets for the focused item; using a wrong key (e.g.
+# listboxselected) leaves every row looking identical.
+# `entry` is the color set used by whiptail input boxes; without it an input
+# field inherits a low-contrast default and its text is hard to read.
+#
+# Buttons are hidden on purpose. Newt renders whiptail's OK/Cancel and
+# Yes/No buttons as compact buttons and has no focused-colorset for them
+# (there is no `actcompactbutton` key in libnewt), so a focus indicator
+# cannot be made reliable. Setting the button colors to the window
+# background makes them invisible; use Enter to confirm and Esc to cancel.
+# Dialog prompts state the default where it matters.
 export NEWT_COLORS='
-root=white,gray
-window=white,gray
-border=white,gray
-title=white,gray
-textbox=white,gray
-button=white,blue
-actbutton=white,cyan
-compactbutton=white,blue
-checkbox=white,gray
-actcheckbox=white,blue
-listbox=white,gray
-actlistbox=white,blue
-sellistbox=white,blue
-actsellistbox=white,cyan
-label=white,gray
+root=,black
+window=white,black
+border=white,black
+shadow=black,black
+title=yellow,black
+label=white,black
+textbox=white,black
+acttextbox=black,yellow
+entry=black,white
+button=black,black
+actbutton=black,black
+compactbutton=black,black
+checkbox=white,black
+actcheckbox=black,yellow
+listbox=white,black
+actlistbox=black,yellow
+sellistbox=white,black
+actsellistbox=black,yellow
+helpline=yellow,black
 '
+
+#==========================
+# Keyboard hints
+#==========================
+# Buttons are hidden (see above), so the first dialog of every wizard states
+# how to confirm and how to leave. Defined here so all entry points use the
+# same wording.
+DIALOG_KEYS_HINT='Enter = confirm, Esc = exit'
 
 #==========================
 # Print Colorful Text

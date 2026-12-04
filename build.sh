@@ -708,9 +708,9 @@ function prompt_startup_cleanup() {
     local mounts message reply
     mounts=$(find_stale_mounts)
     if [[ -n "$mounts" ]]; then
-        message="Stale build mounts detected:\n\n$mounts\n\nThey will be unmounted and previous build directories removed before the build starts. Continue?"
+        message="$DIALOG_KEYS_HINT\n\nStale build mounts detected:\n\n$mounts\n\nThey will be unmounted and previous build directories removed before the build starts. Continue?"
     else
-        message="No stale build mounts were found.\nPrevious build directories will still be removed. Continue?"
+        message="$DIALOG_KEYS_HINT\n\nNo stale build mounts were found.\nPrevious build directories will still be removed. Continue?"
     fi
 
     if [[ -t 0 && -z "${CI:-}" ]] && command -v whiptail >/dev/null 2>&1; then
