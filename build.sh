@@ -730,6 +730,108 @@ function prompt_startup_cleanup() {
     fi
 }
 
+#============================
+# Manual customization helpers (`make chroot` / `make markiso`)
+# These modes reuse the artifacts left by a completed build and never call
+# clean(), debootstrap or apply_mods(), so hand-made changes survive.
+#============================
+LIVE_ROOT="$SCRIPT_DIR/new_building_os"
+
+function check_live_root() {
+    if [[ ! -d "$LIVE_ROOT" || ! -d "$LIVE_ROOT/etc" ]]; then
+        print_error "Built Live root not found at $LIVE_ROOT"
+        echo "Run 'make' once to build the system before using this target." >&2
+        return 1
+    fi
+}
+
+# Quiet version of the build's EXIT cleanup: stale mounts must not be captured
+# into a new squashfs or bind-mounted on top of by a second chroot session.
+function unmount_live_root() {
+    local mp target
+    # dev/pts must go before dev, otherwise dev may stay busy.
+    for mp in dev/pts sys proc dev run; do
+        target="$LIVE_ROOT/$mp"
+        mountpoint -q "$target" 2>/dev/null || continue
+        sudo umount "$target" 2>/dev/null || sudo umount -lf "$target" 2>/dev/null || true
+    done
+}
+
+function enter_chroot_mode() {
+    check_live_root || exit 1
+    unmount_live_root
+
+    print_ok "Mounting /dev /run /proc /sys /dev/pts for manual chroot..."
+    sudo mount --bind /dev "$LIVE_ROOT/dev"
+    sudo mount --bind /run "$LIVE_ROOT/run"
+    sudo chroot "$LIVE_ROOT" mount none -t proc /proc
+    sudo chroot "$LIVE_ROOT" mount none -t sysfs /sys
+    sudo chroot "$LIVE_ROOT" mount none -t devpts /dev/pts
+    judge "Mount chroot filesystems"
+
+    # Unmount even if the shell is killed or exits with an error.
+    trap unmount_live_root EXIT
+
+    local shell=/bin/bash shell_args=(--login)
+    if [[ ! -x "$LIVE_ROOT/bin/bash" ]]; then
+        shell=/bin/sh
+        shell_args=()
+    fi
+
+    echo
+    print_ok "Entering the Live root chroot. Type 'exit' or press Ctrl-D to return."
+    print_warn "Changes stay in $LIVE_ROOT; run 'make markiso' to rebuild the ISO."
+    sudo chroot "$LIVE_ROOT" "$shell" "${shell_args[@]}" || true
+    print_ok "Chroot session finished; filesystems are being unmounted."
+}
+
+# The full build deletes image/isolinux/live-efi after embedding the signed
+# loaders into efiboot.img. Restore that staging folder from the FAT image so
+# build_iso() can be reused without a second network download.
+function restore_live_efi_staging() {
+    local out="$SCRIPT_DIR/image/isolinux/live-efi"
+    local efi_img="$SCRIPT_DIR/image/isolinux/efiboot.img"
+
+    if compgen -G "$out/*" >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ ! -f "$efi_img" ]]; then
+        print_error "EFI boot image not found: $efi_img"
+        echo "Run 'make' once before 'make markiso'." >&2
+        return 1
+    fi
+    print_ok "Restoring signed EFI bootloaders from the existing efiboot.img..."
+    mkdir -p "$out"
+    mcopy -i "$efi_img" '::/EFI/BOOT/*' "$out/"
+    if ! compgen -G "$out/*" >/dev/null 2>&1; then
+        print_error "Could not extract EFI bootloaders from efiboot.img"
+        return 1
+    fi
+}
+
+function regenerate_iso_mode() {
+    check_live_root || exit 1
+    if [[ ! -d "$SCRIPT_DIR/image/casper" ]]; then
+        print_error "Previous build tree (image/) not found"
+        echo "Run 'make' once before 'make markiso'." >&2
+        exit 1
+    fi
+
+    unmount_live_root
+    bind_signal
+
+    # Packages installed during the manual chroot should survive a later clean.
+    preserve_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live" || true
+
+    print_ok "Refreshing the Live payload from the customized rootfs..."
+    prepare_live_grub_font
+    export_live_payload
+    restore_live_efi_staging || exit 1
+
+    build_iso
+    print_ok "ISO rebuilt from the customized Live root."
+}
+
 # Business call tree (in execution order; shell commands and logging omitted):
 # main
 # ├── prompt_startup_cleanup [asks before cleaning stale mounts]
@@ -758,15 +860,35 @@ function prompt_startup_cleanup() {
 # └── build_iso -> dist/*.iso + *.sha256
 #     ├── generate_live_grub_config
 #     └── prepare_live_efi -> efiboot.img
+#
+# Optional modes (reuse artifacts of a completed build; no clean/debootstrap/mods):
+# --chroot  -> unmount_live_root -> bind mounts -> interactive shell -> unmount
+# --markiso -> unmount_live_root -> preserve_deb_cache -> prepare_live_grub_font
+#              -> export_live_payload -> restore_live_efi_staging -> build_iso
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     cd "$SCRIPT_DIR"
-    prompt_startup_cleanup
-    bind_signal
-    clean
-    prepare_iso_directory
-    run_chroot_live
-    run_chroot_ubuntu
-    build_iso
-    echo "$0 - Build completed."
+    case "${1:-}" in
+        --chroot)
+            enter_chroot_mode
+            ;;
+        --markiso)
+            regenerate_iso_mode
+            ;;
+        "")
+            prompt_startup_cleanup
+            bind_signal
+            clean
+            prepare_iso_directory
+            run_chroot_live
+            run_chroot_ubuntu
+            build_iso
+            echo "$0 - Build completed."
+            ;;
+        *)
+            print_error "Unknown option: $1"
+            echo "Usage: $0 [--chroot|--markiso]" >&2
+            exit 1
+            ;;
+    esac
 fi

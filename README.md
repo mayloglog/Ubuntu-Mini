@@ -170,8 +170,31 @@ make customize   # system name, display name, version, Ubuntu codename, APT serv
 make menuconfig  # full terminal config menu
 make clean       # clean build artifacts and stale mounts
 make bootstrap   # check the build environment and install missing dependencies
+make chroot      # enter the built Live root to customize it by hand
+make markiso     # rebuild the ISO from the customized Live root
 make fix-perms   # restore executable bits and Unix line endings
 ```
+
+#### Customizing a built system by hand
+
+After a full `make`, the completed root filesystem is kept in `new_building_os/`.
+You can enter it and change packages, files or configuration without rebuilding
+everything from scratch:
+
+```bash
+make           # full build once
+make chroot    # interactive root shell inside new_building_os/; 'exit' to leave
+make markiso   # re-pack the modified rootfs and write a fresh ISO to dist/
+```
+
+`make chroot` binds `/dev`, `/run`, `/proc`, `/sys` and `/dev/pts`, and always
+unmounts them when the shell exits. `make markiso` refreshes `/casper/vmlinuz`,
+`/casper/initrd`, `filesystem.manifest`, `filesystem.squashfs` and
+`filesystem.size` from the current `new_building_os/`, then reuses the signed
+EFI bootloaders captured in the first build to create a new ISO. It does not
+run `debootstrap`, `apt upgrade` or the modules in `mods/`, so manual changes
+are preserved. A full `make` is still required first to produce the boot
+assets and the `image/` tree.
 
 ### Directory layout
 
@@ -359,8 +382,28 @@ make customize   # 系统名、显示名、版本、Ubuntu 代号、APT 服务�
 make menuconfig  # 完整终端配置菜单
 make clean       # 清理构建产物与残留挂载
 make bootstrap   # 检查构建环境并安装缺失依赖
+make chroot      # 进入已构建好的 Live 根系统手动定制
+make markiso     # 用定制后的系统重新生成 ISO
 make fix-perms   # 恢复可执行位与 Unix 行尾
 ```
+
+#### 手动定制已构建的系统
+
+完整执行一次 `make` 后，构建完成的根文件系统会保留在 `new_building_os/`。
+可以进入该系统修改软件包、文件或配置，无需从头重新构建：
+
+```bash
+make           # 先完整构建一次
+make chroot    # 进入 new_building_os 的交互式 root shell；exit 退出
+make markiso   # 重新打包修改后的根文件系统，并在 dist/ 生成新 ISO
+```
+
+`make chroot` 会挂载 `/dev`、`/run`、`/proc`、`/sys` 与 `/dev/pts`，退出 shell 时自动卸载。
+`make markiso` 会从当前 `new_building_os/` 重新生成 `/casper/vmlinuz`、`/casper/initrd`、
+`filesystem.manifest`、`filesystem.squashfs` 和 `filesystem.size`，并复用首次构建时
+保存的已签名 EFI 引导程序生成新 ISO。它不会再次运行 `debootstrap`、`apt upgrade`
+或 `mods/` 中的模块，因此手动修改不会被覆盖。首次完整 `make` 仍然是必需的，
+用于生成引导资源和 `image/` 目录。
 
 ### 目录结构
 
