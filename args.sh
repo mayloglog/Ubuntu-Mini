@@ -78,7 +78,7 @@ export CUSTOM_APT_COMPONENTS="main"
 # Set to 1 to keep apt-downloaded .deb files between builds. This lets a build
 # interrupted by a network failure continue without downloading packages again.
 # Set to 0 to discard the cache with the temporary chroot directories.
-export KEEP_DOWNLOADED_DEBS="0"
+export KEEP_DOWNLOADED_DEBS="1"
 
 # Persistent directory used to store the preserved .deb files.
 export APT_CACHE_DIR="$SCRIPT_DIR/apt-cache"
