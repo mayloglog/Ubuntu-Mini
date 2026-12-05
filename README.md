@@ -55,11 +55,11 @@ No desktop, display manager, installer, branded theme, language packs or persist
 
 **APT server**: a mirror replaces system sources and uses Ubuntu's official keyring. A custom signed repo is written to `CUSTOM_APT_SERVER`; the script probes common key URLs and saves the key to `keys/custom-archive-keyring.gpg`, then adds a deb822 source at `<server>/artifacts/<name>/` (suite `<codename>-addon`, component `main`). Override via `make menuconfig` → **Repositories** or edit `CUSTOM_APT_KEY_URL`, `CUSTOM_APT_REPO_PATH`, `CUSTOM_APT_SUITE`, `CUSTOM_APT_COMPONENTS` in `args.sh`.
 
-**Deb cache**: with `KEEP_DOWNLOADED_DEBS=yes`, packages are cached in `apt-cache/live/` (boot root: `apt-cache/boot/`) and restored into the chroot's `/var/cache/apt/archives/` before apt installs. Builds no longer delete cached packages or build artifacts; only `make clean` performs cleanup. mksquashfs excludes the archives directory so the ISO stays small. Only complete `.deb` files are reused; archives already in `apt-cache/` are skipped on every backup, and `apt update` still needs network.
+**Deb cache**: with `KEEP_DOWNLOADED_DEBS=yes`, packages are cached in `apt-cache/live/` (boot root: `apt-cache/boot/`) and restored into the chroot's `/var/cache/apt/archives/` before apt installs. Downloaded `.deb` files are backed up first, then builder-only leftovers (apt lists, logs, temporary files, build-time SSH keys) are removed just before the squashfs export. Chroot files themselves are kept until `make clean`. mksquashfs excludes the archives directory so the ISO stays small. Only complete `.deb` files are reused; archives already in `apt-cache/` are skipped on every backup, and `apt update` still needs network.
 
 ### Startup cleanup prompt
 
-Every `make` first warns about stale mounts under `new_building_os/` or `official_ubuntu_os/`; **Enter** continues the build and **Esc** cancels. Builds never delete build artifacts or cached packages — use `make clean` for that. Non-interactive environments (`CI` set or no TTY) continue automatically. An `EXIT` trap retries unmounting on exit or failure.
+Every `make` first warns about stale mounts under `new_building_os/` or `official_ubuntu_os/`; **Enter** continues the build and **Esc** cancels. Builds keep the chroot trees and cached packages until `make clean`; only builder-only leftovers are trimmed before export. Non-interactive environments (`CI` set or no TTY) continue automatically. An `EXIT` trap retries unmounting on exit or failure.
 
 ### SquashFS compression
 
@@ -145,11 +145,11 @@ make fix-perms  # 恢复可执行位与 Unix 行尾
 
 **APT 服务器**：镜像会替换系统源并使用 Ubuntu 官方 keyring，不探测自定义 key；自定义签名仓库写入 `CUSTOM_APT_SERVER`，脚本探测常见 key 地址并保存到 `keys/custom-archive-keyring.gpg`，生成 deb822 源 `<服务器>/artifacts/<系统名>/`（suite `<代号>-addon`，组件 `main`）。布局不同时可在 `make menuconfig` 的 **Repositories** 或修改 `args.sh` 中的 `CUSTOM_APT_KEY_URL`、`CUSTOM_APT_REPO_PATH`、`CUSTOM_APT_SUITE`、`CUSTOM_APT_COMPONENTS`。
 
-**deb 缓存**：`KEEP_DOWNLOADED_DEBS=yes` 时，包缓存于 `apt-cache/live/`（引导根为 `apt-cache/boot/`），在 apt 装包前放回 chroot 的 `/var/cache/apt/archives/`；装包后再快照；构建流程不再删除缓存与构建产物，只有 `make clean` 会清理。mksquashfs 排除 archives 目录，不会增大 ISO。只复用完整的 `.deb`；每次备份都会跳过 `apt-cache/` 中已有的包，不会重复复制或覆盖，`apt update` 仍需联网。
+**deb 缓存**：`KEEP_DOWNLOADED_DEBS=yes` 时，包缓存于 `apt-cache/live/`（引导根为 `apt-cache/boot/`），在 apt 装包前放回 chroot 的 `/var/cache/apt/archives/`；装包后再快照；导出 squashfs 前会先备份 `.deb`，再清理构建残留（apt lists、日志、临时文件、构建时 SSH 密钥），chroot 文件本身保留到 `make clean`。mksquashfs 排除 archives 目录，不会增大 ISO。只复用完整的 `.deb`；每次备份都会跳过 `apt-cache/` 中已有的包，不会重复复制或覆盖，`apt update` 仍需联网。
 
 ### 启动时的挂载清理提示
 
-每次 `make` 都会先检查 `new_building_os/` 或 `official_ubuntu_os/` 下是否有残留挂载。**回车**继续构建，**Esc** 取消。构建过程不会删除构建产物或已缓存的包，需要时用 `make clean` 清理。非交互环境（设置了 `CI` 或无 TTY）会自动继续。`EXIT` trap 会在退出或失败时尝试卸载挂载。
+每次 `make` 都会先检查 `new_building_os/` 或 `official_ubuntu_os/` 下是否有残留挂载。**回车**继续构建，**Esc** 取消。构建过程保留 chroot 与缓存包直到 `make clean`，导出前仅清理构建残留。非交互环境（设置了 `CI` 或无 TTY）会自动继续。`EXIT` trap 会在退出或失败时尝试卸载挂载。
 
 ### SquashFS 压缩方法
 

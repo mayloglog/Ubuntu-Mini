@@ -45,6 +45,44 @@ function preserve_deb_cache() {
         -exec cp -a -n -t "$dest" {} + 2>/dev/null || true
 }
 
+# Trim builder-only leftovers from the Live root right before it is exported
+# into squashfs. Downloaded .deb files are the only cache item kept here: they
+# are snapshotted to apt-cache first, so no deletion can lose a package that
+# was fetched by the build or by a manual chroot session.
+function cleanup_live_image() {
+    local root="$SCRIPT_DIR/new_building_os"
+
+    # Safety first: copy the caches before deleting anything. Archives already
+    # in apt-cache are skipped by preserve_deb_cache (cp -n).
+    preserve_deb_cache "$root" "$APT_CACHE_DIR/live" || true
+    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
+
+    print_ok "Removing builder-only files before exporting the Live payload..."
+
+    # apt bookkeeping only; downloaded .deb files are deliberately left alone.
+    sudo rm -f "$root/var/cache/apt/archives/lock" 2>/dev/null || true
+    sudo rm -rf "$root/var/cache/apt/archives/partial" 2>/dev/null || true
+    sudo rm -f "$root/var/cache/apt/pkgcache.bin" "$root/var/cache/apt/srcpkgcache.bin" 2>/dev/null || true
+    sudo find "$root/var/lib/apt/lists" -mindepth 1 -maxdepth 1 \
+        ! -name 'lock' ! -name 'partial' -delete 2>/dev/null || true
+
+    # Builder state that must not ship inside the ISO.
+    sudo find "$root/var/log" -mindepth 1 -delete 2>/dev/null || true
+    sudo find "$root/tmp" -mindepth 1 -delete 2>/dev/null || true
+    sudo rm -f "$root/root/.bash_history" "$root/root/.config/mimeapps.list" 2>/dev/null || true
+    sudo rm -rf "$root/root/.cache" "$root/root/.local/share/gnome-shell/extensions" 2>/dev/null || true
+
+    # Keys, timezone and merged-usrmerge leftovers tied to this build host.
+    sudo find "$root/etc/ssh" -maxdepth 1 \
+        \( -name 'ssh_host_*_key' -o -name 'ssh_host_*_key.pub' \) \
+        -delete 2>/dev/null || true
+    sudo rm -f "$root/etc/localtime" "$root/etc/timezone" 2>/dev/null || true
+    sudo rm -rf "$root/bin.usr-is-merged" "$root/lib.usr-is-merged" \
+        "$root/sbin.usr-is-merged" 2>/dev/null || true
+
+    judge "Clean builder-only files before export"
+}
+
 # Feed the persistent cache back into a fresh chroot so `apt install` in the
 # mods phase reuses the .deb files instead of re-downloading them. This is a
 # different stage from debootstrap --cache-dir: that option only covers the
@@ -81,6 +119,7 @@ function run_chroot_live() {
     # a later failure cannot leave the cache unsaved.
     preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
     umount_folders
+    cleanup_live_image
     prepare_live_grub_font
     export_live_payload
 }
@@ -821,8 +860,9 @@ function regenerate_iso_mode() {
     unmount_live_root
     bind_signal
 
-    # Packages installed during the manual chroot should survive a later clean.
-    preserve_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live" || true
+    # Back up every downloaded .deb before trimming builder-only files, so
+    # packages installed during the manual chroot survive a later make clean.
+    cleanup_live_image
 
     print_ok "Refreshing the Live payload from the customized rootfs..."
     prepare_live_grub_font
@@ -850,6 +890,7 @@ function regenerate_iso_mode() {
 # │   │   └── /root/mods/install_all_mods.sh [inside Live chroot]
 # │   ├── preserve_deb_cache -> apt-cache/live [snapshot after apt]
 # │   ├── umount_folders
+# │   ├── cleanup_live_image [backup .deb, then trim builder-only files]
 # │   ├── prepare_live_grub_font
 # │   └── export_live_payload -> squashfs, kernel, initrd, manifest, size
 # ├── run_chroot_ubuntu -> image/isolinux/live-efi/ official signed bootloaders
@@ -864,8 +905,9 @@ function regenerate_iso_mode() {
 # Optional modes:
 # --chroot -> if no built root exists, build the system (no ISO) first; then
 #             unmount_live_root -> bind mounts -> interactive shell -> unmount
-# --iso    -> unmount_live_root -> preserve_deb_cache -> prepare_live_grub_font
-#             -> export_live_payload -> restore_live_efi_staging -> build_iso
+# --iso    -> unmount_live_root -> cleanup_live_image [backup .deb, then trim]
+#             -> prepare_live_grub_font -> export_live_payload
+#             -> restore_live_efi_staging -> build_iso
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     cd "$SCRIPT_DIR"
