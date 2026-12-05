@@ -26,7 +26,6 @@ cleanup() {
     if [ "$SAVED_CHANGES" != true ]; then
         cp -- "$BACKUP_FILE" "$ARGS_FILE"
     fi
-    rm -f "$BACKUP_FILE"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -100,11 +99,9 @@ find_key_url() {
             cp -- "$cleaned" "$KEY_FILE"
             chmod 0644 "$KEY_FILE"
             printf '%s\n' "$candidate"
-            rm -f "$raw" "$cleaned"
             return 0
         fi
     done
-    rm -f "$raw" "$cleaned"
     return 1
 }
 

@@ -19,7 +19,6 @@ cleanup() {
     if [ "$SAVE_CHANGES" != true ]; then
         cp -- "$BACKUP_FILE" "$ARGS_FILE"
     fi
-    rm -f -- "$BACKUP_FILE"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP

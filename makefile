@@ -53,7 +53,7 @@ help:
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts"
 	@echo "  make bootstrap                    Validate environment and deps"
-	@echo "  make chroot                       Enter the built Live root (builds it first if missing)"
+	@echo "  make chroot                       Build the Live root if missing and enter it (no ISO)"
 	@echo "  make iso                          Rebuild the ISO from the customized Live root"
 	@echo "  make buildtorrent                 Generate torrents for dist/*.iso"
 

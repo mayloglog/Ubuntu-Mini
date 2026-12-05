@@ -14,7 +14,7 @@ A fork of AnduinOS-2 that now builds a **minimal, bootable Ubuntu Live ISO** as 
 make            # full build from scratch
 make customize  # set name, version, Ubuntu codename, APT server, deb cache
 make menuconfig # full terminal config menu
-make chroot     # enter the Live root; builds it first if missing
+make chroot     # build if missing and enter the Live root (no ISO)
 make iso        # rebuild the ISO from the customized rootfs
 make clean      # remove build artifacts and stale mounts
 make bootstrap  # check environment and install missing dependencies
@@ -55,11 +55,11 @@ No desktop, display manager, installer, branded theme, language packs or persist
 
 **APT server**: a mirror replaces system sources and uses Ubuntu's official keyring. A custom signed repo is written to `CUSTOM_APT_SERVER`; the script probes common key URLs and saves the key to `keys/custom-archive-keyring.gpg`, then adds a deb822 source at `<server>/artifacts/<name>/` (suite `<codename>-addon`, component `main`). Override via `make menuconfig` → **Repositories** or edit `CUSTOM_APT_KEY_URL`, `CUSTOM_APT_REPO_PATH`, `CUSTOM_APT_SUITE`, `CUSTOM_APT_COMPONENTS` in `args.sh`.
 
-**Deb cache**: with `KEEP_DOWNLOADED_DEBS=yes`, packages are cached in `apt-cache/live/` (boot root: `apt-cache/boot/`) and restored into the chroot's `/var/cache/apt/archives/` before apt installs. Cached packages are snapshotted again after install and preserved by `make clean`; mksquashfs excludes the archives directory so the ISO stays small. Only complete `.deb` files are reused, and `apt update` still needs network.
+**Deb cache**: with `KEEP_DOWNLOADED_DEBS=yes`, packages are cached in `apt-cache/live/` (boot root: `apt-cache/boot/`) and restored into the chroot's `/var/cache/apt/archives/` before apt installs. Builds no longer delete cached packages or build artifacts; only `make clean` performs cleanup. mksquashfs excludes the archives directory so the ISO stays small. Only complete `.deb` files are reused; archives already in `apt-cache/` are skipped on every backup, and `apt update` still needs network.
 
 ### Startup cleanup prompt
 
-Every `make` first confirms cleanup of stale mounts under `new_building_os/` or `official_ubuntu_os/`. **Enter** continues (unmount, delete previous build dirs, rebuild); **Esc** cancels. Non-interactive environments (`CI` set or no TTY) clean automatically. An `EXIT` trap retries unmounting on exit or failure.
+Every `make` first warns about stale mounts under `new_building_os/` or `official_ubuntu_os/`; **Enter** continues the build and **Esc** cancels. Builds never delete build artifacts or cached packages — use `make clean` for that. Non-interactive environments (`CI` set or no TTY) continue automatically. An `EXIT` trap retries unmounting on exit or failure.
 
 ### SquashFS compression
 
@@ -76,7 +76,7 @@ Older `squashfs-tools` may lack `zstd`/`lz4` or `-Xdict-size`; upgrade it on `un
 
 ### Customizing a built system by hand
 
-The rootfs stays in `new_building_os/`. `make chroot` builds it from scratch first if missing, then opens an interactive root shell (it binds `/dev`, `/run`, `/proc`, `/sys`, `/dev/pts` and unmounts them on exit). After changing packages or files, `make iso` re-exports `/casper/vmlinuz`, `initrd`, `filesystem.manifest`, `filesystem.squashfs` and `filesystem.size`, reuses the signed EFI bootloaders from the first build, and writes a fresh ISO. It does not rerun `debootstrap`, `apt upgrade` or `mods/`, so manual changes survive. A first full `make` is still needed to create boot assets and `image/`.
+The rootfs stays in `new_building_os/`. `make chroot` builds it from scratch first if missing, then opens an interactive root shell (it binds `/dev`, `/run`, `/proc`, `/sys`, `/dev/pts` and unmounts them on exit). After changing packages or files, `make iso` re-exports `/casper/vmlinuz`, `initrd`, `filesystem.manifest`, `filesystem.squashfs` and `filesystem.size`, reuses the signed EFI bootloaders from the first build, and writes a fresh ISO. It does not rerun `debootstrap`, `apt upgrade` or `mods/`, so manual changes survive. When the system is missing, `make chroot` builds it together with the boot assets and `image/`, but generates no ISO.
 
 ### Directory layout
 
@@ -104,7 +104,7 @@ GNU General Public License; see [LICENSE](LICENSE). Ubuntu packages keep their o
 make            # 从头完整构建
 make customize  # 设置系统名、版本、Ubuntu 代号、APT 服务器、deb 缓存
 make menuconfig # 完整终端配置菜单
-make chroot     # 进入 Live 根系统；若尚未构建则先从头构建
+make chroot     # 缺失时先构建，然后进入 Live 根系统（不生成 ISO）
 make iso        # 用定制后的根文件系统重新生成 ISO
 make clean      # 清理构建产物与残留挂载
 make bootstrap  # 检查环境并安装缺失依赖
@@ -145,11 +145,11 @@ make fix-perms  # 恢复可执行位与 Unix 行尾
 
 **APT 服务器**：镜像会替换系统源并使用 Ubuntu 官方 keyring，不探测自定义 key；自定义签名仓库写入 `CUSTOM_APT_SERVER`，脚本探测常见 key 地址并保存到 `keys/custom-archive-keyring.gpg`，生成 deb822 源 `<服务器>/artifacts/<系统名>/`（suite `<代号>-addon`，组件 `main`）。布局不同时可在 `make menuconfig` 的 **Repositories** 或修改 `args.sh` 中的 `CUSTOM_APT_KEY_URL`、`CUSTOM_APT_REPO_PATH`、`CUSTOM_APT_SUITE`、`CUSTOM_APT_COMPONENTS`。
 
-**deb 缓存**：`KEEP_DOWNLOADED_DEBS=yes` 时，包缓存于 `apt-cache/live/`（引导根为 `apt-cache/boot/`），在 apt 装包前放回 chroot 的 `/var/cache/apt/archives/`；装包后再快照，`make clean` 也会保留。mksquashfs 排除 archives 目录，不会增大 ISO。只复用完整的 `.deb`，`apt update` 仍需联网。
+**deb 缓存**：`KEEP_DOWNLOADED_DEBS=yes` 时，包缓存于 `apt-cache/live/`（引导根为 `apt-cache/boot/`），在 apt 装包前放回 chroot 的 `/var/cache/apt/archives/`；装包后再快照；构建流程不再删除缓存与构建产物，只有 `make clean` 会清理。mksquashfs 排除 archives 目录，不会增大 ISO。只复用完整的 `.deb`；每次备份都会跳过 `apt-cache/` 中已有的包，不会重复复制或覆盖，`apt update` 仍需联网。
 
 ### 启动时的挂载清理提示
 
-每次 `make` 都会先确认清理 `new_building_os/` 或 `official_ubuntu_os/` 下的残留挂载。**回车**继续（卸载、删除上次构建目录、重新构建），**Esc** 取消。非交互环境（设置了 `CI` 或无 TTY）自动清理。`EXIT` trap 会在退出或失败时再次尝试卸载。
+每次 `make` 都会先检查 `new_building_os/` 或 `official_ubuntu_os/` 下是否有残留挂载。**回车**继续构建，**Esc** 取消。构建过程不会删除构建产物或已缓存的包，需要时用 `make clean` 清理。非交互环境（设置了 `CI` 或无 TTY）会自动继续。`EXIT` trap 会在退出或失败时尝试卸载挂载。
 
 ### SquashFS 压缩方法
 
@@ -166,7 +166,7 @@ make fix-perms  # 恢复可执行位与 Unix 行尾
 
 ### 手动定制已构建的系统
 
-根文件系统保留在 `new_building_os/`。`make chroot` 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 `/dev`、`/run`、`/proc`、`/sys`、`/dev/pts`，退出时自动卸载）。修改完成后，`make iso` 会重新导出 `/casper/vmlinuz`、`initrd`、`filesystem.manifest`、`filesystem.squashfs`、`filesystem.size`，复用首次构建的已签名 EFI 引导文件并生成新 ISO。它不会重跑 `debootstrap`、`apt upgrade` 或 `mods/`，手动修改不会被覆盖；但首次完整 `make` 仍是必需的，用于生成引导资源和 `image/` 目录。
+根文件系统保留在 `new_building_os/`。`make chroot` 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 `/dev`、`/run`、`/proc`、`/sys`、`/dev/pts`，退出时自动卸载）。修改完成后，`make iso` 会重新导出 `/casper/vmlinuz`、`initrd`、`filesystem.manifest`、`filesystem.squashfs`、`filesystem.size`，复用首次构建的已签名 EFI 引导文件并生成新 ISO。它不会重跑 `debootstrap`、`apt upgrade` 或 `mods/`，手动修改不会被覆盖；系统不存在时，`make chroot` 会连同引导资源和 `image/` 一起构建，但不会生成 ISO。
 
 ### 目录结构
 

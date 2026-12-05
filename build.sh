@@ -33,6 +33,8 @@ function bind_signal() {
     judge "Bind signal"
 }
 
+# Copy .deb files into the persistent cache. Files already present are skipped
+# so repeated backups never re-copy or overwrite an existing archive.
 function preserve_deb_cache() {
     local root="$1" dest="$2"
     [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
@@ -40,7 +42,7 @@ function preserve_deb_cache() {
     [[ -d "$archives" ]] || return 0
     sudo mkdir -p "$dest"
     sudo find "$archives" -maxdepth 1 -type f -name '*.deb' \
-        -exec cp -a -t "$dest" {} + 2>/dev/null || true
+        -exec cp -a -n -t "$dest" {} + 2>/dev/null || true
 }
 
 # Feed the persistent cache back into a fresh chroot so `apt install` in the
@@ -57,24 +59,8 @@ function restore_deb_cache() {
         -exec cp -a -t "$root/var/cache/apt/archives" {} + 2>/dev/null || true
 }
 
-function clean() {
-    print_ok "Cleaning up previous build..."
-    preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live" || true
-    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
-    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" != "1" ]]; then
-        sudo rm -rf "$APT_CACHE_DIR" || true
-    fi
-    sudo umount new_building_os/sys || sudo umount -lf new_building_os/sys || true
-    sudo umount new_building_os/proc || sudo umount -lf new_building_os/proc || true
-    sudo umount new_building_os/dev || sudo umount -lf new_building_os/dev || true
-    sudo umount new_building_os/run || sudo umount -lf new_building_os/run || true
-    sudo rm -rf new_building_os official_ubuntu_os image || true
-    judge "Clean up build artifacts"
-}
-
 function prepare_iso_directory() {
     print_ok "Creating image directory..."
-    sudo rm -rf image
     mkdir -p image/{casper,isolinux,.disk}
     judge "Create image directory"
 }
@@ -91,9 +77,8 @@ function run_chroot_live() {
     mount_folders
     setup_apt
     apply_mods
-    # Snapshot the freshly downloaded packages immediately after apt work,
-    # before the cleanup mod or any later failure can empty the archives dir.
-    # This is the authoritative cache save; clean() only re-syncs leftovers.
+    # Snapshot the freshly downloaded packages immediately after apt work, so
+    # a later failure cannot leave the cache unsaved.
     preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
     umount_folders
     prepare_live_grub_font
@@ -261,10 +246,6 @@ function apply_mods() {
 }
 
 function umount_folders() {
-    print_ok "Cleaning mods from chroot /root/mods..."
-    sudo rm -rf new_building_os/root/mods
-    judge "Clean up chroot /root/mods"
-
     print_ok "Unmounting /proc /sys /dev/pts within chroot..."
     for mp in /dev/pts /sys /proc; do
         sudo chroot new_building_os umount "$mp" 2>/dev/null || sudo chroot new_building_os umount -lf "$mp"
@@ -356,7 +337,7 @@ function export_live_payload() {
 # CD GRUB and MokManager. On success, image/isolinux/live-efi/ contains:
 #   amd64: BOOTX64.EFI, grubx64.efi, mmx64.efi
 #   arm64: BOOTAA64.EFI, grubaa64.efi, mmaa64.efi
-# build_iso copies these files into efiboot.img and removes the staging folder.
+# build_iso copies these files into efiboot.img; the staging folder is kept.
 # official_ubuntu_os uses only Ubuntu sources; boot packages are downloaded and
 # extracted, not installed. Neither this root nor its APT cache enters the ISO
 # or the Live squashfs. No branded rootfs contents are required here.
@@ -386,7 +367,6 @@ function download_live_efi() (
         *) echo "Unsupported Live EFI architecture: $target_arch" >&2; exit 1 ;;
     esac
     scratch=$(mktemp -d "$target_root/tmp/ubuntu-live-efi.XXXXXX")
-    trap 'rm -rf -- "$scratch"' EXIT
 
     # Use only target Ubuntu sources, as the build user rather than root.
     sudo --preserve-env=HOME chroot --userspec="$(id -u):$(id -g)" "$target_root" /bin/sh -ec '
@@ -477,7 +457,6 @@ function prepare_live_efi() (
     loaders=$(realpath "$2")
     media_label=$3
     scratch=$(mktemp -d)
-    trap 'rm -rf -- "$scratch"' EXIT
     printf 'search --no-floppy --label --set=ubuntu_iso %s\nset prefix=($ubuntu_iso)/boot/grub\nconfigfile $prefix/grub.cfg\n' \
         "$media_label" > "$scratch/grub.cfg"
     mmd -i "$image" ::/EFI ::/EFI/BOOT
@@ -556,9 +535,6 @@ EOF
         mkfs.vfat efiboot.img
 
         prepare_live_efi efiboot.img live-efi "$LIVE_MEDIA_LABEL"
-        # These are build inputs, not extra files in the finished ISO.
-        find live-efi -maxdepth 1 -type f -delete
-        rmdir live-efi
     )
     judge "Create EFI boot image"
 
@@ -708,9 +684,9 @@ function prompt_startup_cleanup() {
     local mounts message reply
     mounts=$(find_stale_mounts)
     if [[ -n "$mounts" ]]; then
-        message="$DIALOG_KEYS_HINT\n\nStale build mounts detected:\n\n$mounts\n\nThey will be unmounted and previous build directories removed before the build starts. Continue?"
+        message="$DIALOG_KEYS_HINT\n\nStale build mounts detected:\n\n$mounts\n\nContinue with the build anyway?"
     else
-        message="$DIALOG_KEYS_HINT\n\nNo stale build mounts were found.\nPrevious build directories will still be removed. Continue?"
+        message="$DIALOG_KEYS_HINT\n\nNo stale build mounts were found. Continue with the build?"
     fi
 
     if [[ -t 0 && -z "${CI:-}" ]] && command -v whiptail >/dev/null 2>&1; then
@@ -726,24 +702,28 @@ function prompt_startup_cleanup() {
             exit 1
         fi
     else
-        print_ok "Non-interactive build: continuing with cleanup."
+        print_ok "Non-interactive build: continuing with the build."
     fi
 }
 
 #============================
 # Manual customization helpers (`make chroot` / `make iso`)
-# These modes reuse the artifacts left by a completed build and never call
-# clean(), debootstrap or apply_mods(), so hand-made changes survive.
+# `make iso` reuses the artifacts of an existing build. `make chroot` enters the
+# Live root, building the system (without an ISO) first when it is missing, so
+# hand-made changes survive.
 #============================
 LIVE_ROOT="$SCRIPT_DIR/new_building_os"
 
 function build_from_scratch() {
     prompt_startup_cleanup
     bind_signal
-    clean
     prepare_iso_directory
     run_chroot_live
     run_chroot_ubuntu
+    if [[ "${1:-}" == "--no-iso" ]]; then
+        echo "$0 - System built; no ISO generated. Run 'make iso' after customization."
+        return 0
+    fi
     build_iso
     echo "$0 - Build completed."
 }
@@ -773,7 +753,7 @@ function unmount_live_root() {
 function enter_chroot_mode() {
     if ! check_live_root -q; then
         print_warn "No built Live root found; building the system from scratch first..."
-        build_from_scratch || exit 1
+        build_from_scratch --no-iso || exit 1
         check_live_root || exit 1
     fi
     unmount_live_root
@@ -799,12 +779,16 @@ function enter_chroot_mode() {
     print_ok "Entering the Live root chroot. Type 'exit' or press Ctrl-D to return."
     print_warn "Changes stay in $LIVE_ROOT; run 'make iso' to rebuild the ISO."
     sudo chroot "$LIVE_ROOT" "$shell" "${shell_args[@]}" || true
+    # Save packages downloaded during the manual session before any later
+    # clean; archives already in apt-cache are skipped.
+    preserve_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live" || true
+    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
     print_ok "Chroot session finished; filesystems are being unmounted."
 }
 
-# The full build deletes image/isolinux/live-efi after embedding the signed
-# loaders into efiboot.img. Restore that staging folder from the FAT image so
-# build_iso() can be reused without a second network download.
+# The signed-loader staging folder is kept after a build, so build_iso() can be
+# reused without a second network download. If it is missing, restore it from
+# the existing FAT image.
 function restore_live_efi_staging() {
     local out="$SCRIPT_DIR/image/isolinux/live-efi"
     local efi_img="$SCRIPT_DIR/image/isolinux/efiboot.img"
@@ -851,10 +835,9 @@ function regenerate_iso_mode() {
 
 # Business call tree (in execution order; shell commands and logging omitted):
 # main
-# ├── prompt_startup_cleanup [asks before cleaning stale mounts]
+# ├── prompt_startup_cleanup [warns about stale mounts before the build]
 # ├── bind_signal
 # │   └── umount_on_exit [registered EXIT callback, runs on exit]
-# ├── clean [preserves cached .deb files when enabled]
 # ├── prepare_iso_directory
 # ├── run_chroot_live -> image/casper payload + GRUB font
 # │   ├── download_base_system
@@ -879,7 +862,7 @@ function regenerate_iso_mode() {
 #     └── prepare_live_efi -> efiboot.img
 #
 # Optional modes:
-# --chroot -> if no built root exists, run build_from_scratch first; then
+# --chroot -> if no built root exists, build the system (no ISO) first; then
 #             unmount_live_root -> bind mounts -> interactive shell -> unmount
 # --iso    -> unmount_live_root -> preserve_deb_cache -> prepare_live_grub_font
 #             -> export_live_payload -> restore_live_efi_staging -> build_iso
