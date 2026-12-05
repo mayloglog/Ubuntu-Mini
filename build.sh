@@ -83,11 +83,11 @@ function cleanup_live_image() {
     judge "Clean builder-only files before export"
 }
 
-# Feed the persistent cache back into a fresh chroot so `apt install` in the
-# mods phase reuses the .deb files instead of re-downloading them. This is a
+# Feed the persistent cache back into a fresh chroot so `apt-get install` in
+# the mods phase reuses the .deb files instead of re-downloading them. This is a
 # different stage from debootstrap --cache-dir: that option only covers the
 # handful of base packages debootstrap itself fetches, while this covers the
-# large package set apt installs later in the build.
+# large package set installed later in the build.
 function restore_deb_cache() {
     local root="$1" src="$2"
     [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
@@ -227,6 +227,14 @@ function setup_apt() {
     local root="$SCRIPT_DIR/new_building_os"
     configure_ubuntu_sources "$root"
 
+    # The `apt` CLI deletes downloaded .deb files right after installing them
+    # (unlike `apt-get`, which keeps them). The build itself uses apt-get, but
+    # this setting also covers any `apt install` run later in a manual chroot,
+    # so packages installed while customizing still reach the persistent cache.
+    sudo tee "$root/etc/apt/apt.conf.d/99-keep-downloaded-debs" > /dev/null <<'EOF'
+Binary::apt::APT::Keep-Downloaded-Packages "true";
+EOF
+
     if [[ -n "${CUSTOM_APT_SERVER:-}" ]]; then
         local key_url="${CUSTOM_APT_KEY_URL:-${CUSTOM_APT_SERVER%/}/artifacts/certs/$TARGET_NAME}"
         local keyring="custom-archive-keyring.gpg"
@@ -261,11 +269,11 @@ EOF
     fi
 
     print_ok "Running apt update in chroot..."
-    sudo chroot "$root" apt update
+    sudo chroot "$root" apt-get update
     judge "Apt update in chroot"
 
     print_ok "Upgrading base system packages..."
-    sudo chroot "$root" apt -y upgrade
+    sudo chroot "$root" apt-get -y upgrade
     judge "Upgrade base system"
 }
 
@@ -320,9 +328,19 @@ function export_live_payload() {
     # /casper layout. Both are resolved from the root filesystem symlinks so
     # a stale kernel left behind by apt is never selected.
     print_ok "Copying the Ubuntu casper Live boot artifacts to /casper..."
-    REAL_VMLINUZ=$(readlink -f new_building_os/vmlinuz 2>/dev/null || true)
-    [ -f "$REAL_VMLINUZ" ] || REAL_VMLINUZ=$(readlink -f new_building_os/boot/vmlinuz 2>/dev/null || true)
-    REAL_INITRD=$(readlink -f new_building_os/boot/initrd.img 2>/dev/null || true)
+    # /vmlinuz and /boot/initrd.img are absolute symlinks (e.g. -> /boot/vmlinuz-6.x).
+    # Resolving them from the host with `readlink -f new_building_os/...` would
+    # follow the link to the HOST's /boot, not the chroot's. Ask the chroot to
+    # canonicalise instead, then prefix its root to get a host-side path.
+    local vmlinuz_link initrd_link
+    vmlinuz_link=$(sudo chroot new_building_os readlink -f /vmlinuz 2>/dev/null || true)
+    initrd_link=$(sudo chroot new_building_os readlink -f /boot/initrd.img 2>/dev/null || true)
+    REAL_VMLINUZ="new_building_os${vmlinuz_link}"
+    REAL_INITRD="new_building_os${initrd_link}"
+    if [ ! -f "$REAL_VMLINUZ" ]; then
+        REAL_VMLINUZ=$(find new_building_os/boot -maxdepth 1 -type f \
+            -name 'vmlinuz-*' 2>/dev/null | sort -V | tail -n 1 || true)
+    fi
     if [ ! -f "$REAL_INITRD" ]; then
         REAL_INITRD=$(find new_building_os/boot -maxdepth 1 -type f \
             -name 'initrd.img-*' 2>/dev/null | sort -V | tail -n 1 || true)
@@ -330,6 +348,20 @@ function export_live_payload() {
     if [ ! -f "$REAL_VMLINUZ" ] || [ ! -f "$REAL_INITRD" ]; then
         print_error "Missing kernel or casper initrd in the Live root"
         exit 1
+    fi
+    # A mismatched pair (kernel from one version, initrd from another) drops
+    # the boot into an initramfs shell. Make both come from the same version.
+    local vmlinuz_ver initrd_ver
+    vmlinuz_ver=$(printf '%s' "$(basename "$REAL_VMLINUZ")" | sed -E 's/^(vmlinuz|linux)-//')
+    initrd_ver=$(printf '%s' "$(basename "$REAL_INITRD")" | sed -E 's/^initrd.img-//')
+    if [ -n "$vmlinuz_ver" ] && [ "$vmlinuz_ver" != "$initrd_ver" ]; then
+        local matched_initrd="new_building_os/boot/initrd.img-$vmlinuz_ver"
+        if [ -f "$matched_initrd" ]; then
+            print_warn "initrd ($initrd_ver) did not match kernel ($vmlinuz_ver); using the matching initrd"
+            REAL_INITRD="$matched_initrd"
+        else
+            print_warn "Kernel $vmlinuz_ver has no matching initrd in the Live root (found $initrd_ver)"
+        fi
     fi
     sudo cp "$REAL_VMLINUZ" image/casper/vmlinuz
     sudo cp "$REAL_INITRD" image/casper/initrd
@@ -461,7 +493,7 @@ set timeout=10
 
 menuentry "$try_text" --class ubuntu {
     set gfxpayload=keep
-    linux   /casper/vmlinuz --- quiet splash
+    linux   /casper/vmlinuz boot=casper quiet splash ---
     initrd  /casper/initrd
 }
 
