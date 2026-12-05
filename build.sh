@@ -731,16 +731,29 @@ function prompt_startup_cleanup() {
 }
 
 #============================
-# Manual customization helpers (`make chroot` / `make markiso`)
+# Manual customization helpers (`make chroot` / `make iso`)
 # These modes reuse the artifacts left by a completed build and never call
 # clean(), debootstrap or apply_mods(), so hand-made changes survive.
 #============================
 LIVE_ROOT="$SCRIPT_DIR/new_building_os"
 
+function build_from_scratch() {
+    prompt_startup_cleanup
+    bind_signal
+    clean
+    prepare_iso_directory
+    run_chroot_live
+    run_chroot_ubuntu
+    build_iso
+    echo "$0 - Build completed."
+}
+
 function check_live_root() {
     if [[ ! -d "$LIVE_ROOT" || ! -d "$LIVE_ROOT/etc" ]]; then
-        print_error "Built Live root not found at $LIVE_ROOT"
-        echo "Run 'make' once to build the system before using this target." >&2
+        if [[ "${1:-}" != "-q" ]]; then
+            print_error "Built Live root not found at $LIVE_ROOT"
+            echo "Run 'make' once to build the system before using this target." >&2
+        fi
         return 1
     fi
 }
@@ -758,7 +771,11 @@ function unmount_live_root() {
 }
 
 function enter_chroot_mode() {
-    check_live_root || exit 1
+    if ! check_live_root -q; then
+        print_warn "No built Live root found; building the system from scratch first..."
+        build_from_scratch || exit 1
+        check_live_root || exit 1
+    fi
     unmount_live_root
 
     print_ok "Mounting /dev /run /proc /sys /dev/pts for manual chroot..."
@@ -780,7 +797,7 @@ function enter_chroot_mode() {
 
     echo
     print_ok "Entering the Live root chroot. Type 'exit' or press Ctrl-D to return."
-    print_warn "Changes stay in $LIVE_ROOT; run 'make markiso' to rebuild the ISO."
+    print_warn "Changes stay in $LIVE_ROOT; run 'make iso' to rebuild the ISO."
     sudo chroot "$LIVE_ROOT" "$shell" "${shell_args[@]}" || true
     print_ok "Chroot session finished; filesystems are being unmounted."
 }
@@ -797,7 +814,7 @@ function restore_live_efi_staging() {
     fi
     if [[ ! -f "$efi_img" ]]; then
         print_error "EFI boot image not found: $efi_img"
-        echo "Run 'make' once before 'make markiso'." >&2
+        echo "Run 'make' once before 'make iso'." >&2
         return 1
     fi
     print_ok "Restoring signed EFI bootloaders from the existing efiboot.img..."
@@ -813,7 +830,7 @@ function regenerate_iso_mode() {
     check_live_root || exit 1
     if [[ ! -d "$SCRIPT_DIR/image/casper" ]]; then
         print_error "Previous build tree (image/) not found"
-        echo "Run 'make' once before 'make markiso'." >&2
+        echo "Run 'make' once before 'make iso'." >&2
         exit 1
     fi
 
@@ -861,10 +878,11 @@ function regenerate_iso_mode() {
 #     ├── generate_live_grub_config
 #     └── prepare_live_efi -> efiboot.img
 #
-# Optional modes (reuse artifacts of a completed build; no clean/debootstrap/mods):
-# --chroot  -> unmount_live_root -> bind mounts -> interactive shell -> unmount
-# --markiso -> unmount_live_root -> preserve_deb_cache -> prepare_live_grub_font
-#              -> export_live_payload -> restore_live_efi_staging -> build_iso
+# Optional modes:
+# --chroot -> if no built root exists, run build_from_scratch first; then
+#             unmount_live_root -> bind mounts -> interactive shell -> unmount
+# --iso    -> unmount_live_root -> preserve_deb_cache -> prepare_live_grub_font
+#             -> export_live_payload -> restore_live_efi_staging -> build_iso
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     cd "$SCRIPT_DIR"
@@ -872,22 +890,15 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         --chroot)
             enter_chroot_mode
             ;;
-        --markiso)
+        --iso)
             regenerate_iso_mode
             ;;
         "")
-            prompt_startup_cleanup
-            bind_signal
-            clean
-            prepare_iso_directory
-            run_chroot_live
-            run_chroot_ubuntu
-            build_iso
-            echo "$0 - Build completed."
+            build_from_scratch
             ;;
         *)
             print_error "Unknown option: $1"
-            echo "Usage: $0 [--chroot|--markiso]" >&2
+            echo "Usage: $0 [--chroot|--iso]" >&2
             exit 1
             ;;
     esac

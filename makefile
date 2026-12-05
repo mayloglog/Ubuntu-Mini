@@ -36,7 +36,7 @@ DEPS_CROSS += qemu-user-binfmt
 endif
 DEPS := $(DEPS_COMMON) $(DEPS_$(TARGET_ARCH)) $(DEPS_CROSS)
 
-.PHONY: current clean bootstrap menuconfig customize fix-perms buildtorrent chroot markiso help
+.PHONY: current clean bootstrap menuconfig customize fix-perms buildtorrent chroot iso help
 
 # Windows-edited files can lose +x and gain CRLF line endings.
 # Restore both before any script is invoked.
@@ -53,8 +53,8 @@ help:
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts"
 	@echo "  make bootstrap                    Validate environment and deps"
-	@echo "  make chroot                       Enter the built Live root for manual customization"
-	@echo "  make markiso                      Rebuild the ISO from the customized Live root"
+	@echo "  make chroot                       Enter the built Live root (builds it first if missing)"
+	@echo "  make iso                          Rebuild the ISO from the customized Live root"
 	@echo "  make buildtorrent                 Generate torrents for dist/*.iso"
 
 bootstrap: fix-perms
@@ -131,8 +131,8 @@ current: bootstrap
 chroot: fix-perms
 	@bash ./build.sh --chroot
 
-markiso: fix-perms
-	@bash ./build.sh --markiso
+iso: fix-perms
+	@bash ./build.sh --iso
 
 buildtorrent:
 	@if [ ! -d dist ]; then \
