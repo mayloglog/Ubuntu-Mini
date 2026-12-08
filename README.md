@@ -21,7 +21,7 @@ All AnduinOS package names, branded repositories, themes, native installer, Live
 
 By default it does **not** include a desktop environment, display manager, AnduinOS installer, branded GRUB theme, language-pack bundle, or persistent overlay.
 
-The GRUB entries match official Ubuntu desktop ISOs: `/casper/vmlinuz` and `/casper/initrd` with no `root=live:` or dracut-specific arguments. The casper initrd finds `/casper/filesystem.squashfs` automatically, and `.disk/casper-uuid` is generated for media identification.
+The GRUB entries use Ubuntu casper boot: `/casper/vmlinuz boot=casper --- quiet splash` and `/casper/initrd`, with no `root=live:` or dracut-specific arguments. Do not add `iso-scan/filename=/<TARGET_NAME>`: that root file is only a marker containing `args.sh`, not an ISO image, and the option is for GRUB loopback booting an ISO stored on a hard disk. The casper initrd finds `/casper/filesystem.squashfs` automatically, and `.disk/casper-uuid` is generated for media identification. The initrd is rebuilt last, after every desktop-install mod, and verified to contain casper scripts but no dracut files.
 
 Look up the Ubuntu release codename at https://launchpad.net/ubuntu/ (the "Codename" field on each release page). The `make customize` dialog also shows this address.
 
@@ -139,7 +139,7 @@ Only `TARGET_UBUNTU_VERSION` decides the target system version (debootstrap suit
 
 ### SquashFS compression
 
-The Live root is packed into `image/casper/filesystem.squashfs` using the Ubuntu-standard casper layout, so the generated ISO can be opened, extracted and re-customized directly by Cubic. Its boot entries use the same `/casper/vmlinuz --- quiet splash` + `/casper/initrd` pattern as official Ubuntu Live media, without `root=live:` or dracut `rd.live.*` arguments. Compression is set by `SQUASHFS_COMPRESSION`, selectable in `make customize` or `make menuconfig` → **Build Options → SquashFS compression**:
+The Live root is packed into `image/casper/filesystem.squashfs` using the Ubuntu-standard casper layout, so the generated ISO can be opened, extracted and re-customized directly by Cubic. Its boot entries use `/casper/vmlinuz boot=casper --- quiet splash` + `/casper/initrd`, without `root=live:` or dracut `rd.live.*` arguments. Compression is set by `SQUASHFS_COMPRESSION`, selectable in `make customize` or `make menuconfig` → **Build Options → SquashFS compression**:
 
 | Method | Args | Notes |
 | --- | --- | --- |
@@ -168,16 +168,34 @@ Common commands:
 ```bash
 make customize   # system name, display name, version, Ubuntu codename, APT server, deb cache
 make menuconfig  # full terminal config menu
+make chroot      # enter the Live chroot by hand; rebuilds the casper initrd on exit
+make iso         # repackage the customized chroot; rebuilds initrd again + final check
 make clean       # clean build artifacts and stale mounts
 make bootstrap   # check the build environment and install missing dependencies
 make fix-perms   # restore executable bits and Unix line endings
 ```
+
+### Customizing inside the chroot
+
+If you add a desktop or other packages by hand, use `make chroot` instead of entering the chroot yourself. It mounts the filesystems, drops you into a shell, and after you type `exit` it automatically rebuilds the standard Ubuntu casper initrd from the final root filesystem and verifies that it contains `scripts/casper` and no dracut files. It also refreshes `image/casper/initrd` if a build tree already exists. This avoids the classic failure where a hand-installed desktop (for example Cinnamon) triggers an initramfs hook that leaves a stale or dracut initrd in the ISO.
+
+A final check runs again in `build_iso()`, so an initrd without casper scripts or with dracut files aborts the ISO build instead of producing an unbootable image. `exit` itself cannot be hooked reliably inside the chroot (it is a shell builtin), which is why the rebuild lives in the wrapper script.
+
+For a two-step workflow, run a full `make` once first, then:
+
+```bash
+make chroot   # install Cinnamon / other packages, then type exit
+make iso      # repackage from that customized rootfs
+```
+
+`make iso` deliberately skips `clean`, `debootstrap` and the mods phase, so your chroot changes are preserved. It remounts the rootfs, rebuilds the casper initrd from the FINAL rootfs, re-exports the payload (so newly installed packages really enter `filesystem.squashfs`), and only then calls `build_iso()` with its final casper/no-dracut gate. Do **not** use plain `make` after `make chroot` — that starts a full rebuild and discards your customization.
 
 ### Directory layout
 
 - `args.sh` — build configuration read by the scripts.
 - `customize.sh` — whiptail dialog for the 8 settings above.
 - `build.sh` — main flow: debootstrap, chroot, Live payload, ISO packaging, mount cleanup and deb cache.
+- `enter-chroot.sh` — enter the chroot for manual customization and rebuild the casper initrd on exit.
 - `menuconfig.sh` — full TUI config menu.
 - `mods/` — ordered chroot modules; only generic Ubuntu payload remains.
 - `keys/` — auto-imported signing keys for custom repositories.
@@ -210,7 +228,7 @@ This project uses the GNU General Public License; see [LICENSE](LICENSE). Ubuntu
 
 默认**不包含**桌面环境、显示管理器、AnduinOS 安装器、品牌 GRUB 主题、语言包集合或持久化 overlay。
 
-GRUB 启动项与 Ubuntu 官方桌面 ISO 一致：使用 `/casper/vmlinuz` 与 `/casper/initrd`，不带 `root=live:` 或 dracut 专用参数。casper initrd 会自动查找 `/casper/filesystem.squashfs`，同时生成 `.disk/casper-uuid` 用于识别介质。
+GRUB 启动项采用 Ubuntu casper 引导：`/casper/vmlinuz boot=casper --- quiet splash` 加 `/casper/initrd`，不带 `root=live:` 或 dracut 专用参数。不要添加 `iso-scan/filename=/<TARGET_NAME>`：根目录下那个文件只是包含 `args.sh` 的标记文件，不是 ISO 镜像；该参数只用于从硬盘上的 ISO 文件做 GRUB loopback 启动。casper initrd 会自动查找 `/casper/filesystem.squashfs`，同时生成 `.disk/casper-uuid` 用于识别介质。initrd 会在所有桌面安装模块之后最后重建，并校验其中含有 casper 脚本且不含 dracut 文件。
 
 Ubuntu 版本代号请到 https://launchpad.net/ubuntu/ 查询（每个版本页的 “Codename”），`make customize` 弹窗内也会提示该地址。
 
@@ -328,7 +346,7 @@ sudo apt update && sudo apt install --upgrade debootstrap
 
 ### SquashFS 压缩方法
 
-Live 根文件系统会被打包成 `image/casper/filesystem.squashfs`，采用 Ubuntu 标准 casper 布局，因此生成的 ISO 可以直接被 Cubic 识别、解压和再定制。启动项与 Ubuntu 官方 Live 介质一致，使用 `/casper/vmlinuz --- quiet splash` 加 `/casper/initrd`，不带 `root=live:` 或 dracut 的 `rd.live.*` 参数。压缩方法由 `SQUASHFS_COMPRESSION` 决定，可在 `make customize` 弹窗或 `make menuconfig` 的 **Build Options → SquashFS compression** 中选择：
+Live 根文件系统会被打包成 `image/casper/filesystem.squashfs`，采用 Ubuntu 标准 casper 布局，因此生成的 ISO 可以直接被 Cubic 识别、解压和再定制。启动项使用 `/casper/vmlinuz boot=casper --- quiet splash` 加 `/casper/initrd`，不带 `root=live:` 或 dracut 的 `rd.live.*` 参数。压缩方法由 `SQUASHFS_COMPRESSION` 决定，可在 `make customize` 弹窗或 `make menuconfig` 的 **Build Options → SquashFS compression** 中选择：
 
 | 方法 | 参数 | 特点 |
 | --- | --- | --- |
@@ -357,16 +375,34 @@ make
 ```bash
 make customize   # 系统名、显示名、版本、Ubuntu 代号、APT 服务器、deb 缓存选项
 make menuconfig  # 完整终端配置菜单
+make chroot      # 手动进入 Live chroot，退出时自动重建 casper initrd
+make iso         # 从定制后的 chroot 重新打包，并再次重建 + 最终校验 initrd
 make clean       # 清理构建产物与残留挂载
 make bootstrap   # 检查构建环境并安装缺失依赖
 make fix-perms   # 恢复可执行位与 Unix 行尾
 ```
+
+### 在 chroot 内手动定制
+
+如果要手动安装桌面或其它软件包，请用 `make chroot`，不要自己直接 chroot 进去。它会挂载所需文件系统、进入 shell，当你输入 `exit` 后，自动基于**最终**根文件系统重建标准 Ubuntu casper initrd，并校验其中含有 `scripts/casper`、且不含任何 dracut 文件；如果已有构建目录，还会刷新 `image/casper/initrd`。这样可避免一个常见故障：手动装的桌面（例如肉桂 Cinnamon）触发 initramfs 钩子，把过期或 dracut 版本的 initrd 遗留在 ISO 中导致无法启动。
+
+`build_iso()` 里还会再做一次最终校验——缺少 casper 脚本或含 dracut 文件的 initrd 会直接终止打包，不会产出不可启动的镜像。`exit` 本身无法在 chroot 内可靠挂钩（它是 shell 内建命令），因此重建逻辑放在包装脚本中。
+
+分两步定制时，先完整跑一次 `make`，之后：
+
+```bash
+make chroot   # 安装肉桂等软件包，完成后输入 exit
+make iso      # 基于定制后的根文件系统重新打包
+```
+
+`make iso` 会刻意跳过 `clean`、`debootstrap` 和 mods 阶段，因此 chroot 里的改动不会被丢弃。它会重新挂载根文件系统、基于**最终**根文件系统重建 casper initrd、重新导出载荷（让新装的软件包真正进入 `filesystem.squashfs`），最后才调用带 casper/无 dracut 终检的 `build_iso()`。请勿在 `make chroot` 之后直接运行普通 `make`——那会从头完整重建并清掉你的定制内容。
 
 ### 目录结构
 
 - `args.sh` — 构建配置，由各脚本读取。
 - `customize.sh` — 上述 8 项配置的 whiptail 弹窗。
 - `build.sh` — 主流程：debootstrap、chroot、Live 载荷、ISO 封装、挂载清理与 deb 缓存。
+- `enter-chroot.sh` — 进入 chroot 手动定制，退出时重建 casper initrd。
 - `menuconfig.sh` — 完整 TUI 配置菜单。
 - `mods/` — 按序执行的 chroot 模块，只保留通用 Ubuntu 载荷。
 - `keys/` — 自动导入的自定义仓库签名 key。

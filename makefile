@@ -36,7 +36,7 @@ DEPS_CROSS += qemu-user-binfmt
 endif
 DEPS := $(DEPS_COMMON) $(DEPS_$(TARGET_ARCH)) $(DEPS_CROSS)
 
-.PHONY: current clean bootstrap menuconfig customize fix-perms buildtorrent help
+.PHONY: current clean bootstrap menuconfig customize chroot iso fix-perms buildtorrent help
 
 # Windows-edited files can lose +x and gain CRLF line endings.
 # Restore both before any script is invoked.
@@ -49,6 +49,8 @@ help:
 	@echo "Usage:"
 	@echo "  make          (or make current)   Build current language"
 	@echo "  make customize                    Set name, version, APT server and deb cache (TUI)"
+	@echo "  make chroot                       Enter Live chroot; rebuilds casper initrd on exit"
+	@echo "  make iso                          Repackage from customized chroot; rebuilds initrd again"
 	@echo "  make fix-perms                    Restore executable bits and Unix line endings"
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts"
@@ -121,6 +123,14 @@ menuconfig: fix-perms
 
 customize: fix-perms
 	@bash ./customize.sh
+
+chroot: fix-perms
+	@bash ./enter-chroot.sh
+
+# Repackage an already customized chroot. Deliberately does NOT depend on
+# bootstrap (no codename re-check) and does NOT call clean (keeps the rootfs).
+iso: fix-perms
+	@BUILD_STAGE=iso bash ./build.sh
 
 current: bootstrap
 	@echo "[MAKE] Building minimal Ubuntu base..."

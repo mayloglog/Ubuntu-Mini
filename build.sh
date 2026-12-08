@@ -407,8 +407,12 @@ function download_live_efi() (
 
 function generate_live_grub_config() {
     local try_text="Try $TARGET_BUSINESS_NAME"
-    # Official Ubuntu Live media does not pass root=live: or dracut rd.live.*
-    # parameters. The casper initrd auto-detects /casper/filesystem.squashfs.
+    # Ubuntu casper Live boot: no root=live: or dracut rd.live.* parameters.
+    # boot=casper is passed explicitly for compatibility with older casper
+    # hooks; the initrd still auto-detects /casper/filesystem.squashfs.
+    # Do NOT add iso-scan/filename=/$TARGET_NAME: that root file is only a
+    # marker containing args.sh, not an ISO image. It is for GRUB loopback
+    # booting an ISO stored on a hard disk, and would break direct ISO boot.
     # Kernel arguments stay before ---; `--` ends GRUB's option parsing and
     # the extra dash is the convention used by Ubuntu's desktop ISOs.
 
@@ -442,19 +446,19 @@ set timeout=10
 
 menuentry "$try_text" --class ubuntu {
     set gfxpayload=keep
-    linux   /casper/vmlinuz --- quiet splash
+    linux   /casper/vmlinuz boot=casper --- quiet splash
     initrd  /casper/initrd
 }
 
 submenu "Advanced Options..." --class recovery {
     menuentry "$try_text (Safe Graphics)" --class driver {
         set gfxpayload=keep
-        linux   /casper/vmlinuz nomodeset --- quiet splash
+        linux   /casper/vmlinuz boot=casper nomodeset --- quiet splash
         initrd  /casper/initrd
     }
     menuentry "$try_text (Console Compatibility)" --class recovery {
         set gfxpayload=keep
-        linux   /casper/vmlinuz console=tty0 --- quiet splash
+        linux   /casper/vmlinuz boot=casper console=tty0 --- quiet splash
         initrd  /casper/initrd
     }
 }
@@ -485,8 +489,74 @@ function prepare_live_efi() (
     mcopy -i "$image" "$scratch/grub.cfg" ::/EFI/BOOT/grub.cfg
 )
 
+# Final gate before assembly: fail fast if the initrd that is about to be
+# embedded is a dracut/hand-edited one instead of a verified casper initrd.
+# The rebuild itself belongs in enter-chroot.sh (after the user exits the
+# chroot) or in mod 99 during a full build; this only guards the payload.
+function verify_final_live_initrd() {
+    local initrd="image/casper/initrd"
+    if [[ ! -f "$initrd" ]]; then
+        print_error "Missing $initrd; refusing to build the ISO"
+        exit 1
+    fi
+    if ! lsinitramfs "$initrd" 2>/dev/null | grep -q 'scripts/casper'; then
+        print_error "casper scripts missing from $initrd; refusing to build the ISO"
+        exit 1
+    fi
+    if lsinitramfs "$initrd" 2>/dev/null | grep -q 'dracut'; then
+        print_error "dracut files found in $initrd; refusing to build the ISO"
+        exit 1
+    fi
+    if command -v file >/dev/null 2>&1; then
+        print_ok "Final initrd format: $(file -b "$initrd" 2>/dev/null || true)"
+    fi
+    judge "Verify final Live initrd"
+}
+
+# ISO-only entry: reuse an already customized chroot instead of rebuilding the
+# base. This is the final safety net for the `make chroot` workflow: even if the
+# post-exit rebuild in enter-chroot.sh was skipped or overridden, the initrd is
+# regenerated from the FINAL rootfs here before anything is packaged.
+function iso_stage_precheck() {
+    local ok=1
+    if [[ ! -d "$SCRIPT_DIR/new_building_os" ]]; then
+        print_error "Live root not found; run 'make' once before 'make iso'"
+        ok=0
+    fi
+    if [[ ! -d "image/casper" || ! -f "image/casper/filesystem.squashfs" ]]; then
+        print_error "No previous payload in image/casper; run 'make' once before 'make iso'"
+        ok=0
+    fi
+    if [[ ! -d "image/isolinux/live-efi" ]]; then
+        print_error "Signed EFI boot files missing; run 'make' once before 'make iso'"
+        ok=0
+    fi
+    if [[ "$ok" -ne 1 ]]; then
+        exit 1
+    fi
+    judge "ISO-only stage preconditions"
+}
+
+function rebuild_initrd_from_final_rootfs() {
+    print_ok "Rebuilding the casper initrd from the final Live rootfs..."
+    # mount_folders stages mods/ (including shared.sh and mod 99) into the
+    # chroot; umount_folders removes them again. No apt work happens here.
+    mount_folders
+    sudo chroot new_building_os /bin/bash -c \
+        '. /root/mods/shared.sh; . /root/mods/99-casper-live-initrd/install.sh'
+    judge "Rebuild casper initrd at ISO stage"
+    umount_folders
+
+    # Re-export so desktop packages installed in `make chroot` actually reach
+    # the ISO: kernel, initrd, manifest, squashfs and filesystem.size.
+    export_live_payload
+    judge "Refresh ISO payload from final rootfs"
+}
+
 function build_iso() {
     print_ok "Building ISO image..."
+
+    verify_final_live_initrd
 
     print_ok "Generating grub.cfg..."
     touch "image/$TARGET_NAME"
@@ -758,15 +828,36 @@ function prompt_startup_cleanup() {
 # └── build_iso -> dist/*.iso + *.sha256
 #     ├── generate_live_grub_config
 #     └── prepare_live_efi -> efiboot.img
+#
+# BUILD_STAGE=iso (`make iso`) reuses the tree above without rebuilding it:
+# ├── iso_stage_precheck [requires existing rootfs, payload and EFI inputs]
+# ├── bind_signal
+# ├── rebuild_initrd_from_final_rootfs
+# │   ├── mount_folders -> mod 99 rebuild -> umount_folders
+# │   └── export_live_payload [refresh squashfs from the customized rootfs]
+# └── build_iso [verify_final_live_initrd -> ISO]
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     cd "$SCRIPT_DIR"
-    prompt_startup_cleanup
-    bind_signal
-    clean
-    prepare_iso_directory
-    run_chroot_live
-    run_chroot_ubuntu
-    build_iso
-    echo "$0 - Build completed."
+    case "${BUILD_STAGE:-full}" in
+        # `make iso`: reuse the customized rootfs. No clean, no debootstrap,
+        # no mods phase, so anything installed in `make chroot` is preserved.
+        iso)
+            iso_stage_precheck
+            bind_signal
+            rebuild_initrd_from_final_rootfs
+            build_iso
+            echo "$0 - ISO packaging completed."
+            ;;
+        full|*)
+            prompt_startup_cleanup
+            bind_signal
+            clean
+            prepare_iso_directory
+            run_chroot_live
+            run_chroot_ubuntu
+            build_iso
+            echo "$0 - Build completed."
+            ;;
+    esac
 fi
