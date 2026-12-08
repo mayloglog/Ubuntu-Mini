@@ -26,7 +26,6 @@ cleanup() {
     if [ "$SAVED_CHANGES" != true ]; then
         cp -- "$BACKUP_FILE" "$ARGS_FILE"
     fi
-    rm -f "$BACKUP_FILE"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -100,15 +99,13 @@ find_key_url() {
             cp -- "$cleaned" "$KEY_FILE"
             chmod 0644 "$KEY_FILE"
             printf '%s\n' "$candidate"
-            rm -f "$raw" "$cleaned"
             return 0
         fi
     done
-    rm -f "$raw" "$cleaned"
     return 1
 }
 
-msg "Custom Ubuntu Base" "Enter the identity of the generated ISO.\nLeave the APT server empty to use Ubuntu repositories only."
+msg "Custom Ubuntu Base" "$DIALOG_KEYS_HINT\n\nEnter the identity of the generated ISO.\nLeave the APT server empty to use Ubuntu repositories only."
 
 inputbox "System name" "Lowercase system name:" "$(get TARGET_NAME)" || exit 0
 name=$(printf '%s' "$result" | tr -d '[:space:]')
@@ -132,18 +129,13 @@ inputbox "APT server" "Custom APT server URL (empty = Ubuntu only):" "$(get CUST
 server=$(printf '%s' "$result" | tr -d '[:space:]')
 server=${server%/}
 
-cache_opts=()
-if [[ "$(get KEEP_DOWNLOADED_DEBS)" != "1" ]]; then
-    cache_opts=(--defaultno)
-fi
-cache_rc=0
-"$DIALOG" --title "Downloaded Package Cache" --yesno \
-    "Keep downloaded .deb files between builds?\n\nRecommended: yes. An interrupted build can then reuse apt packages instead of downloading them again." \
-    12 72 "${cache_opts[@]}" || cache_rc=$?
-case "$cache_rc" in
-    0) keep_value=1 ;;
-    1) keep_value=0 ;;
-    *) exit 0 ;;
+inputbox "Downloaded Package Cache" \
+    "Keep downloaded .deb files between builds?\n\nRecommended: y. An interrupted build can then reuse apt packages instead of downloading them again.\n\nEnter y or n (default: y):" \
+    "y" || exit 0
+case "$(printf '%s' "$result" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+    y|yes) keep_value=1 ;;
+    n|no)  keep_value=0 ;;
+    *) msg "Invalid input" "Enter y or n."; exit 1 ;;
 esac
 
 host_codename=unknown
@@ -151,18 +143,13 @@ if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091
     host_codename=$(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-${VERSION_CODENAME:-unknown}}")
 fi
-cross_opts=()
-if [[ "$(get ALLOW_CROSS_VERSION_BUILD)" != "1" ]]; then
-    cross_opts=(--defaultno)
-fi
-cross_rc=0
-"$DIALOG" --title "Cross-version Build" --yesno \
-    "Allow building a target Ubuntu codename different from this machine's?\n\nNeeded when customizing a newer ISO on an older Linux Mint host.\nThis machine's Ubuntu codename: $host_codename" \
-    13 72 "${cross_opts[@]}" || cross_rc=$?
-case "$cross_rc" in
-    0) cross_value=1 ;;
-    1) cross_value=0 ;;
-    *) exit 0 ;;
+inputbox "Cross-version Build" \
+    "Allow building a target Ubuntu codename different from this machine's?\n\nNeeded when customizing a newer ISO on an older Linux Mint host.\nThis machine's Ubuntu codename: $host_codename\n\nEnter y or n (default: y):" \
+    "y" || exit 0
+case "$(printf '%s' "$result" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+    y|yes) cross_value=1 ;;
+    n|no)  cross_value=0 ;;
+    *) msg "Invalid input" "Enter y or n."; exit 1 ;;
 esac
 
 # Compression method for filesystem.squashfs. xz is first so it is the default.

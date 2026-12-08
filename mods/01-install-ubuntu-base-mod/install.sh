@@ -11,7 +11,7 @@ print_ok "Installing the minimal Ubuntu base and Live boot essentials..."
 # for later Cubic customization, not a branded desktop distribution.
 # Standard Ubuntu Live media boots with an initramfs-tools/casper initrd.
 # Do NOT install dracut here: it Conflicts with initramfs-tools.
-apt install -y --no-install-recommends \
+apt-get install -y --no-install-recommends \
     ubuntu-minimal \
     linux-image-generic \
     initramfs-tools \

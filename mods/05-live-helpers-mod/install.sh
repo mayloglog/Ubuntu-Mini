@@ -9,7 +9,7 @@ wait_network
 # The minimal Ubuntu payload is installed by mod 01. This module only adds
 # hardware discovery helpers that are useful in a generic Live environment.
 print_ok "Installing Ubuntu Live hardware discovery helpers..."
-apt install -y --no-install-recommends \
+apt-get install -y --no-install-recommends \
     discover \
     laptop-detect \
     os-prober \

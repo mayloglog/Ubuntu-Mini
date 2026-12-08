@@ -13,15 +13,15 @@ source "$SCRIPT_DIR/args.sh"
 
 function clean_all() {
     echo "Cleaning up..."
-    # Preserve downloaded packages before removing the chroots, mirroring
-    # build.sh's clean(). Without this, `make clean` after a failed build
-    # discards any packages downloaded so far.
+    # Preserve downloaded packages before removing the chroots, so a
+    # `make clean` after a failed build does not discard downloaded packages.
+    # Archives already in the cache are skipped (cp -n), never overwritten.
     if [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]]; then
         sudo mkdir -p "$APT_CACHE_DIR/live" "$APT_CACHE_DIR/boot"
         find "$SCRIPT_DIR/new_building_os/var/cache/apt/archives" -maxdepth 1 -type f -name '*.deb' \
-            -exec cp -a -t "$APT_CACHE_DIR/live" {} + 2>/dev/null || true
+            -exec cp -a -n -t "$APT_CACHE_DIR/live" {} + 2>/dev/null || true
         find "$SCRIPT_DIR/official_ubuntu_os/var/cache/apt/archives" -maxdepth 1 -type f -name '*.deb' \
-            -exec cp -a -t "$APT_CACHE_DIR/boot" {} + 2>/dev/null || true
+            -exec cp -a -n -t "$APT_CACHE_DIR/boot" {} + 2>/dev/null || true
         echo "[CLEAN] Preserved downloaded .deb files in $APT_CACHE_DIR"
     fi
     sudo umount "$SCRIPT_DIR/new_building_os/sys" || sudo umount -lf "$SCRIPT_DIR/new_building_os/sys" || true

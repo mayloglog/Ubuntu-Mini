@@ -33,6 +33,8 @@ function bind_signal() {
     judge "Bind signal"
 }
 
+# Copy .deb files into the persistent cache. Files already present are skipped
+# so repeated backups never re-copy or overwrite an existing archive.
 function preserve_deb_cache() {
     local root="$1" dest="$2"
     [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
@@ -40,14 +42,52 @@ function preserve_deb_cache() {
     [[ -d "$archives" ]] || return 0
     sudo mkdir -p "$dest"
     sudo find "$archives" -maxdepth 1 -type f -name '*.deb' \
-        -exec cp -a -t "$dest" {} + 2>/dev/null || true
+        -exec cp -a -n -t "$dest" {} + 2>/dev/null || true
 }
 
-# Feed the persistent cache back into a fresh chroot so `apt install` in the
-# mods phase reuses the .deb files instead of re-downloading them. This is a
+# Trim builder-only leftovers from the Live root right before it is exported
+# into squashfs. Downloaded .deb files are the only cache item kept here: they
+# are snapshotted to apt-cache first, so no deletion can lose a package that
+# was fetched by the build or by a manual chroot session.
+function cleanup_live_image() {
+    local root="$SCRIPT_DIR/new_building_os"
+
+    # Safety first: copy the caches before deleting anything. Archives already
+    # in apt-cache are skipped by preserve_deb_cache (cp -n).
+    preserve_deb_cache "$root" "$APT_CACHE_DIR/live" || true
+    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
+
+    print_ok "Removing builder-only files before exporting the Live payload..."
+
+    # apt bookkeeping only; downloaded .deb files are deliberately left alone.
+    sudo rm -f "$root/var/cache/apt/archives/lock" 2>/dev/null || true
+    sudo rm -rf "$root/var/cache/apt/archives/partial" 2>/dev/null || true
+    sudo rm -f "$root/var/cache/apt/pkgcache.bin" "$root/var/cache/apt/srcpkgcache.bin" 2>/dev/null || true
+    sudo find "$root/var/lib/apt/lists" -mindepth 1 -maxdepth 1 \
+        ! -name 'lock' ! -name 'partial' -delete 2>/dev/null || true
+
+    # Builder state that must not ship inside the ISO.
+    sudo find "$root/var/log" -mindepth 1 -delete 2>/dev/null || true
+    sudo find "$root/tmp" -mindepth 1 -delete 2>/dev/null || true
+    sudo rm -f "$root/root/.bash_history" "$root/root/.config/mimeapps.list" 2>/dev/null || true
+    sudo rm -rf "$root/root/.cache" "$root/root/.local/share/gnome-shell/extensions" 2>/dev/null || true
+
+    # Keys, timezone and merged-usrmerge leftovers tied to this build host.
+    sudo find "$root/etc/ssh" -maxdepth 1 \
+        \( -name 'ssh_host_*_key' -o -name 'ssh_host_*_key.pub' \) \
+        -delete 2>/dev/null || true
+    sudo rm -f "$root/etc/localtime" "$root/etc/timezone" 2>/dev/null || true
+    sudo rm -rf "$root/bin.usr-is-merged" "$root/lib.usr-is-merged" \
+        "$root/sbin.usr-is-merged" 2>/dev/null || true
+
+    judge "Clean builder-only files before export"
+}
+
+# Feed the persistent cache back into a fresh chroot so `apt-get install` in
+# the mods phase reuses the .deb files instead of re-downloading them. This is a
 # different stage from debootstrap --cache-dir: that option only covers the
 # handful of base packages debootstrap itself fetches, while this covers the
-# large package set apt installs later in the build.
+# large package set installed later in the build.
 function restore_deb_cache() {
     local root="$1" src="$2"
     [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
@@ -57,24 +97,8 @@ function restore_deb_cache() {
         -exec cp -a -t "$root/var/cache/apt/archives" {} + 2>/dev/null || true
 }
 
-function clean() {
-    print_ok "Cleaning up previous build..."
-    preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live" || true
-    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
-    if [[ "${KEEP_DOWNLOADED_DEBS:-0}" != "1" ]]; then
-        sudo rm -rf "$APT_CACHE_DIR" || true
-    fi
-    sudo umount new_building_os/sys || sudo umount -lf new_building_os/sys || true
-    sudo umount new_building_os/proc || sudo umount -lf new_building_os/proc || true
-    sudo umount new_building_os/dev || sudo umount -lf new_building_os/dev || true
-    sudo umount new_building_os/run || sudo umount -lf new_building_os/run || true
-    sudo rm -rf new_building_os official_ubuntu_os image || true
-    judge "Clean up build artifacts"
-}
-
 function prepare_iso_directory() {
     print_ok "Creating image directory..."
-    sudo rm -rf image
     mkdir -p image/{casper,isolinux,.disk}
     judge "Create image directory"
 }
@@ -91,11 +115,11 @@ function run_chroot_live() {
     mount_folders
     setup_apt
     apply_mods
-    # Snapshot the freshly downloaded packages immediately after apt work,
-    # before the cleanup mod or any later failure can empty the archives dir.
-    # This is the authoritative cache save; clean() only re-syncs leftovers.
+    # Snapshot the freshly downloaded packages immediately after apt work, so
+    # a later failure cannot leave the cache unsaved.
     preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
     umount_folders
+    cleanup_live_image
     prepare_live_grub_font
     export_live_payload
 }
@@ -203,6 +227,14 @@ function setup_apt() {
     local root="$SCRIPT_DIR/new_building_os"
     configure_ubuntu_sources "$root"
 
+    # The `apt` CLI deletes downloaded .deb files right after installing them
+    # (unlike `apt-get`, which keeps them). The build itself uses apt-get, but
+    # this setting also covers any `apt install` run later in a manual chroot,
+    # so packages installed while customizing still reach the persistent cache.
+    sudo tee "$root/etc/apt/apt.conf.d/99-keep-downloaded-debs" > /dev/null <<'EOF'
+Binary::apt::APT::Keep-Downloaded-Packages "true";
+EOF
+
     if [[ -n "${CUSTOM_APT_SERVER:-}" ]]; then
         local key_url="${CUSTOM_APT_KEY_URL:-${CUSTOM_APT_SERVER%/}/artifacts/certs/$TARGET_NAME}"
         local keyring="custom-archive-keyring.gpg"
@@ -237,11 +269,11 @@ EOF
     fi
 
     print_ok "Running apt update in chroot..."
-    sudo chroot "$root" apt update
+    sudo chroot "$root" apt-get update
     judge "Apt update in chroot"
 
     print_ok "Upgrading base system packages..."
-    sudo chroot "$root" apt -y upgrade
+    sudo chroot "$root" apt-get -y upgrade
     judge "Upgrade base system"
 }
 
@@ -261,10 +293,6 @@ function apply_mods() {
 }
 
 function umount_folders() {
-    print_ok "Cleaning mods from chroot /root/mods..."
-    sudo rm -rf new_building_os/root/mods
-    judge "Clean up chroot /root/mods"
-
     print_ok "Unmounting /proc /sys /dev/pts within chroot..."
     for mp in /dev/pts /sys /proc; do
         sudo chroot new_building_os umount "$mp" 2>/dev/null || sudo chroot new_building_os umount -lf "$mp"
@@ -300,9 +328,19 @@ function export_live_payload() {
     # /casper layout. Both are resolved from the root filesystem symlinks so
     # a stale kernel left behind by apt is never selected.
     print_ok "Copying the Ubuntu casper Live boot artifacts to /casper..."
-    REAL_VMLINUZ=$(readlink -f new_building_os/vmlinuz 2>/dev/null || true)
-    [ -f "$REAL_VMLINUZ" ] || REAL_VMLINUZ=$(readlink -f new_building_os/boot/vmlinuz 2>/dev/null || true)
-    REAL_INITRD=$(readlink -f new_building_os/boot/initrd.img 2>/dev/null || true)
+    # /vmlinuz and /boot/initrd.img are absolute symlinks (e.g. -> /boot/vmlinuz-6.x).
+    # Resolving them from the host with `readlink -f new_building_os/...` would
+    # follow the link to the HOST's /boot, not the chroot's. Ask the chroot to
+    # canonicalise instead, then prefix its root to get a host-side path.
+    local vmlinuz_link initrd_link
+    vmlinuz_link=$(sudo chroot new_building_os readlink -f /vmlinuz 2>/dev/null || true)
+    initrd_link=$(sudo chroot new_building_os readlink -f /boot/initrd.img 2>/dev/null || true)
+    REAL_VMLINUZ="new_building_os${vmlinuz_link}"
+    REAL_INITRD="new_building_os${initrd_link}"
+    if [ ! -f "$REAL_VMLINUZ" ]; then
+        REAL_VMLINUZ=$(find new_building_os/boot -maxdepth 1 -type f \
+            -name 'vmlinuz-*' 2>/dev/null | sort -V | tail -n 1 || true)
+    fi
     if [ ! -f "$REAL_INITRD" ]; then
         REAL_INITRD=$(find new_building_os/boot -maxdepth 1 -type f \
             -name 'initrd.img-*' 2>/dev/null | sort -V | tail -n 1 || true)
@@ -310,6 +348,20 @@ function export_live_payload() {
     if [ ! -f "$REAL_VMLINUZ" ] || [ ! -f "$REAL_INITRD" ]; then
         print_error "Missing kernel or casper initrd in the Live root"
         exit 1
+    fi
+    # A mismatched pair (kernel from one version, initrd from another) drops
+    # the boot into an initramfs shell. Make both come from the same version.
+    local vmlinuz_ver initrd_ver
+    vmlinuz_ver=$(printf '%s' "$(basename "$REAL_VMLINUZ")" | sed -E 's/^(vmlinuz|linux)-//')
+    initrd_ver=$(printf '%s' "$(basename "$REAL_INITRD")" | sed -E 's/^initrd.img-//')
+    if [ -n "$vmlinuz_ver" ] && [ "$vmlinuz_ver" != "$initrd_ver" ]; then
+        local matched_initrd="new_building_os/boot/initrd.img-$vmlinuz_ver"
+        if [ -f "$matched_initrd" ]; then
+            print_warn "initrd ($initrd_ver) did not match kernel ($vmlinuz_ver); using the matching initrd"
+            REAL_INITRD="$matched_initrd"
+        else
+            print_warn "Kernel $vmlinuz_ver has no matching initrd in the Live root (found $initrd_ver)"
+        fi
     fi
     sudo cp "$REAL_VMLINUZ" image/casper/vmlinuz
     sudo cp "$REAL_INITRD" image/casper/initrd
@@ -356,7 +408,7 @@ function export_live_payload() {
 # CD GRUB and MokManager. On success, image/isolinux/live-efi/ contains:
 #   amd64: BOOTX64.EFI, grubx64.efi, mmx64.efi
 #   arm64: BOOTAA64.EFI, grubaa64.efi, mmaa64.efi
-# build_iso copies these files into efiboot.img and removes the staging folder.
+# build_iso copies these files into efiboot.img; the staging folder is kept.
 # official_ubuntu_os uses only Ubuntu sources; boot packages are downloaded and
 # extracted, not installed. Neither this root nor its APT cache enters the ISO
 # or the Live squashfs. No branded rootfs contents are required here.
@@ -386,7 +438,6 @@ function download_live_efi() (
         *) echo "Unsupported Live EFI architecture: $target_arch" >&2; exit 1 ;;
     esac
     scratch=$(mktemp -d "$target_root/tmp/ubuntu-live-efi.XXXXXX")
-    trap 'rm -rf -- "$scratch"' EXIT
 
     # Use only target Ubuntu sources, as the build user rather than root.
     sudo --preserve-env=HOME chroot --userspec="$(id -u):$(id -g)" "$target_root" /bin/sh -ec '
@@ -408,11 +459,12 @@ function download_live_efi() (
 function generate_live_grub_config() {
     local try_text="Try $TARGET_BUSINESS_NAME"
     # Ubuntu casper Live boot: no root=live: or dracut rd.live.* parameters.
-    # boot=casper is passed explicitly for compatibility with older casper
-    # hooks; the initrd still auto-detects /casper/filesystem.squashfs.
+    # boot=casper is explicit on EVERY entry, including Advanced Options, so
+    # the casper initrd activates instead of dropping into a dracut shell.
     # Do NOT add iso-scan/filename=/$TARGET_NAME: that root file is only a
-    # marker containing args.sh, not an ISO image. It is for GRUB loopback
-    # booting an ISO stored on a hard disk, and would break direct ISO boot.
+    # marker containing args.sh, not an ISO image. That option is only for
+    # GRUB loopback booting an ISO stored on a hard disk and would break a
+    # directly mounted ISO.
     # Kernel arguments stay before ---; `--` ends GRUB's option parsing and
     # the extra dash is the convention used by Ubuntu's desktop ISOs.
 
@@ -446,19 +498,19 @@ set timeout=10
 
 menuentry "$try_text" --class ubuntu {
     set gfxpayload=keep
-    linux   /casper/vmlinuz boot=casper --- quiet splash
+    linux   /casper/vmlinuz boot=casper quiet splash ---
     initrd  /casper/initrd
 }
 
 submenu "Advanced Options..." --class recovery {
     menuentry "$try_text (Safe Graphics)" --class driver {
         set gfxpayload=keep
-        linux   /casper/vmlinuz boot=casper nomodeset --- quiet splash
+        linux   /casper/vmlinuz boot=casper nomodeset quiet splash ---
         initrd  /casper/initrd
     }
     menuentry "$try_text (Console Compatibility)" --class recovery {
         set gfxpayload=keep
-        linux   /casper/vmlinuz boot=casper console=tty0 --- quiet splash
+        linux   /casper/vmlinuz boot=casper console=tty0 quiet splash ---
         initrd  /casper/initrd
     }
 }
@@ -481,7 +533,6 @@ function prepare_live_efi() (
     loaders=$(realpath "$2")
     media_label=$3
     scratch=$(mktemp -d)
-    trap 'rm -rf -- "$scratch"' EXIT
     printf 'search --no-floppy --label --set=ubuntu_iso %s\nset prefix=($ubuntu_iso)/boot/grub\nconfigfile $prefix/grub.cfg\n' \
         "$media_label" > "$scratch/grub.cfg"
     mmd -i "$image" ::/EFI ::/EFI/BOOT
@@ -489,12 +540,12 @@ function prepare_live_efi() (
     mcopy -i "$image" "$scratch/grub.cfg" ::/EFI/BOOT/grub.cfg
 )
 
-# Final gate before assembly: fail fast if the initrd that is about to be
-# embedded is a dracut/hand-edited one instead of a verified casper initrd.
-# The rebuild itself belongs in enter-chroot.sh (after the user exits the
-# chroot) or in mod 99 during a full build; this only guards the payload.
+# Final gate before assembly: fail fast if the initrd about to be embedded is
+# a dracut/hand-edited one instead of a verified casper initrd. The rebuild
+# itself happens in enter_chroot_mode (after `exit`) and regenerate_iso_mode
+# (before packaging); this only guards the payload at the last moment.
 function verify_final_live_initrd() {
-    local initrd="image/casper/initrd"
+    local initrd="$SCRIPT_DIR/image/casper/initrd"
     if [[ ! -f "$initrd" ]]; then
         print_error "Missing $initrd; refusing to build the ISO"
         exit 1
@@ -513,44 +564,50 @@ function verify_final_live_initrd() {
     judge "Verify final Live initrd"
 }
 
-# ISO-only entry: reuse an already customized chroot instead of rebuilding the
-# base. This is the final safety net for the `make chroot` workflow: even if the
-# post-exit rebuild in enter-chroot.sh was skipped or overridden, the initrd is
-# regenerated from the FINAL rootfs here before anything is packaged.
-function iso_stage_precheck() {
-    local ok=1
-    if [[ ! -d "$SCRIPT_DIR/new_building_os" ]]; then
-        print_error "Live root not found; run 'make' once before 'make iso'"
-        ok=0
-    fi
-    if [[ ! -d "image/casper" || ! -f "image/casper/filesystem.squashfs" ]]; then
-        print_error "No previous payload in image/casper; run 'make' once before 'make iso'"
-        ok=0
-    fi
-    if [[ ! -d "image/isolinux/live-efi" ]]; then
-        print_error "Signed EFI boot files missing; run 'make' once before 'make iso'"
-        ok=0
-    fi
-    if [[ "$ok" -ne 1 ]]; then
-        exit 1
-    fi
-    judge "ISO-only stage preconditions"
-}
+# Rebuild the casper initrd from the FINAL rootfs. The chroot must already be
+# mounted by the caller: enter_chroot_mode keeps it mounted after `exit`, and
+# regenerate_iso_mode remounts it explicitly. This is the safety net for a
+# stale/dracut initrd left behind by a hand-installed desktop such as Cinnamon,
+# whose initramfs-tools hook can overwrite mod 99's output.
+function rebuild_casper_initrd_from_rootfs() {
+    local staging="/root/casper-rebuild"
+    local host_staging="$LIVE_ROOT$staging"
 
-function rebuild_initrd_from_final_rootfs() {
-    print_ok "Rebuilding the casper initrd from the final Live rootfs..."
-    # mount_folders stages mods/ (including shared.sh and mod 99) into the
-    # chroot; umount_folders removes them again. No apt work happens here.
-    mount_folders
-    sudo chroot new_building_os /bin/bash -c \
-        '. /root/mods/shared.sh; . /root/mods/99-casper-live-initrd/install.sh'
-    judge "Rebuild casper initrd at ISO stage"
-    umount_folders
+    print_ok "Rebuilding the casper Live initrd from the final rootfs..."
+    sudo mkdir -p "$host_staging"
+    sudo cp "$SCRIPT_DIR/shared.sh" "$host_staging/shared.sh"
+    sudo cp "$SCRIPT_DIR/mods/99-casper-live-initrd/install.sh" "$host_staging/install.sh"
 
-    # Re-export so desktop packages installed in `make chroot` actually reach
-    # the ISO: kernel, initrd, manifest, squashfs and filesystem.size.
-    export_live_payload
-    judge "Refresh ISO payload from final rootfs"
+    if ! sudo chroot "$LIVE_ROOT" /bin/bash -c \
+        ". $staging/shared.sh; . $staging/install.sh"; then
+        sudo rm -rf "$host_staging" 2>/dev/null || true
+        print_error "Failed to rebuild the casper initrd from the final rootfs"
+        return 1
+    fi
+    sudo rm -rf "$host_staging" 2>/dev/null || true
+    judge "Rebuild casper Live initrd from final rootfs"
+
+    local initrd
+    initrd=$(readlink -f "$LIVE_ROOT/boot/initrd.img" 2>/dev/null || true)
+    if [[ ! -f "$initrd" ]]; then
+        initrd=$(find "$LIVE_ROOT/boot" -maxdepth 1 -type f -name 'initrd.img-*' \
+            2>/dev/null | sort -V | tail -n 1 || true)
+    fi
+    if [[ ! -f "$initrd" ]]; then
+        print_error "No initrd found in the Live root after rebuild"
+        return 1
+    fi
+    if ! lsinitramfs "$initrd" 2>/dev/null | grep -q 'scripts/casper'; then
+        print_error "casper scripts missing from $initrd; refusing to continue"
+        return 1
+    fi
+    if lsinitramfs "$initrd" 2>/dev/null | grep -q 'dracut'; then
+        print_error "dracut files found in $initrd; refusing to continue"
+        return 1
+    fi
+    if command -v file >/dev/null 2>&1; then
+        print_ok "initrd format: $(file -b "$initrd" 2>/dev/null || true)"
+    fi
 }
 
 function build_iso() {
@@ -626,9 +683,6 @@ EOF
         mkfs.vfat efiboot.img
 
         prepare_live_efi efiboot.img live-efi "$LIVE_MEDIA_LABEL"
-        # These are build inputs, not extra files in the finished ISO.
-        find live-efi -maxdepth 1 -type f -delete
-        rmdir live-efi
     )
     judge "Create EFI boot image"
 
@@ -778,9 +832,9 @@ function prompt_startup_cleanup() {
     local mounts message reply
     mounts=$(find_stale_mounts)
     if [[ -n "$mounts" ]]; then
-        message="Stale build mounts detected:\n\n$mounts\n\nThey will be unmounted and previous build directories removed before the build starts. Continue?"
+        message="$DIALOG_KEYS_HINT\n\nStale build mounts detected:\n\n$mounts\n\nContinue with the build anyway?"
     else
-        message="No stale build mounts were found.\nPrevious build directories will still be removed. Continue?"
+        message="$DIALOG_KEYS_HINT\n\nNo stale build mounts were found. Continue with the build?"
     fi
 
     if [[ -t 0 && -z "${CI:-}" ]] && command -v whiptail >/dev/null 2>&1; then
@@ -796,16 +850,166 @@ function prompt_startup_cleanup() {
             exit 1
         fi
     else
-        print_ok "Non-interactive build: continuing with cleanup."
+        print_ok "Non-interactive build: continuing with the build."
     fi
+}
+
+#============================
+# Manual customization helpers (`make chroot` / `make iso`)
+# `make iso` reuses the artifacts of an existing build. `make chroot` enters the
+# Live root, building the system (without an ISO) first when it is missing, so
+# hand-made changes survive.
+#============================
+LIVE_ROOT="$SCRIPT_DIR/new_building_os"
+
+function build_from_scratch() {
+    prompt_startup_cleanup
+    bind_signal
+    prepare_iso_directory
+    run_chroot_live
+    run_chroot_ubuntu
+    if [[ "${1:-}" == "--no-iso" ]]; then
+        echo "$0 - System built; no ISO generated. Run 'make iso' after customization."
+        return 0
+    fi
+    build_iso
+    echo "$0 - Build completed."
+}
+
+function check_live_root() {
+    if [[ ! -d "$LIVE_ROOT" || ! -d "$LIVE_ROOT/etc" ]]; then
+        if [[ "${1:-}" != "-q" ]]; then
+            print_error "Built Live root not found at $LIVE_ROOT"
+            echo "Run 'make' once to build the system before using this target." >&2
+        fi
+        return 1
+    fi
+}
+
+# Quiet version of the build's EXIT cleanup: stale mounts must not be captured
+# into a new squashfs or bind-mounted on top of by a second chroot session.
+function unmount_live_root() {
+    local mp target
+    # dev/pts must go before dev, otherwise dev may stay busy.
+    for mp in dev/pts sys proc dev run; do
+        target="$LIVE_ROOT/$mp"
+        mountpoint -q "$target" 2>/dev/null || continue
+        sudo umount "$target" 2>/dev/null || sudo umount -lf "$target" 2>/dev/null || true
+    done
+}
+
+function enter_chroot_mode() {
+    if ! check_live_root -q; then
+        print_warn "No built Live root found; building the system from scratch first..."
+        build_from_scratch --no-iso || exit 1
+        check_live_root || exit 1
+    fi
+    unmount_live_root
+
+    print_ok "Mounting /dev /run /proc /sys /dev/pts for manual chroot..."
+    sudo mount --bind /dev "$LIVE_ROOT/dev"
+    sudo mount --bind /run "$LIVE_ROOT/run"
+    sudo chroot "$LIVE_ROOT" mount none -t proc /proc
+    sudo chroot "$LIVE_ROOT" mount none -t sysfs /sys
+    sudo chroot "$LIVE_ROOT" mount none -t devpts /dev/pts
+    judge "Mount chroot filesystems"
+
+    # Unmount even if the shell is killed or exits with an error.
+    trap unmount_live_root EXIT
+
+    local shell=/bin/bash shell_args=(--login)
+    if [[ ! -x "$LIVE_ROOT/bin/bash" ]]; then
+        shell=/bin/sh
+        shell_args=()
+    fi
+
+    echo
+    print_ok "Entering the Live root chroot. Type 'exit' or press Ctrl-D to return."
+    print_warn "Changes stay in $LIVE_ROOT; run 'make iso' to rebuild the ISO."
+    sudo chroot "$LIVE_ROOT" "$shell" "${shell_args[@]}" || true
+
+    # The chroot is still mounted here; the EXIT trap unmounts it later.
+    # Rebuild from the FINAL rootfs so a hand-installed desktop cannot leave
+    # a stale or dracut initrd in the ISO. Failure aborts the session.
+    if ! rebuild_casper_initrd_from_rootfs; then
+        print_error "Chroot session ended but the Live initrd could not be rebuilt"
+        exit 1
+    fi
+
+    # Save packages downloaded during the manual session before any later
+    # clean; archives already in apt-cache are skipped.
+    preserve_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live" || true
+    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
+    print_ok "Chroot session finished; filesystems are being unmounted."
+}
+
+# The signed-loader staging folder is kept after a build, so build_iso() can be
+# reused without a second network download. If it is missing, restore it from
+# the existing FAT image.
+function restore_live_efi_staging() {
+    local out="$SCRIPT_DIR/image/isolinux/live-efi"
+    local efi_img="$SCRIPT_DIR/image/isolinux/efiboot.img"
+
+    if compgen -G "$out/*" >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ ! -f "$efi_img" ]]; then
+        print_error "EFI boot image not found: $efi_img"
+        echo "Run 'make' once before 'make iso'." >&2
+        return 1
+    fi
+    print_ok "Restoring signed EFI bootloaders from the existing efiboot.img..."
+    mkdir -p "$out"
+    mcopy -i "$efi_img" '::/EFI/BOOT/*' "$out/"
+    if ! compgen -G "$out/*" >/dev/null 2>&1; then
+        print_error "Could not extract EFI bootloaders from efiboot.img"
+        return 1
+    fi
+}
+
+function regenerate_iso_mode() {
+    check_live_root || exit 1
+    if [[ ! -d "$SCRIPT_DIR/image/casper" ]]; then
+        print_error "Previous build tree (image/) not found"
+        echo "Run 'make' once before 'make iso'." >&2
+        exit 1
+    fi
+
+    unmount_live_root
+    bind_signal
+
+    # Back up every downloaded .deb before trimming builder-only files, so
+    # packages installed during the manual chroot survive a later make clean.
+    cleanup_live_image
+
+    # Final safety net: remount and regenerate the initrd from the FINAL rootfs
+    # before packaging. This also catches edits made without `make chroot`.
+    print_ok "Mounting chroot for the final initrd rebuild..."
+    sudo mount --bind /dev "$LIVE_ROOT/dev"
+    sudo mount --bind /run "$LIVE_ROOT/run"
+    sudo chroot "$LIVE_ROOT" mount none -t proc /proc
+    sudo chroot "$LIVE_ROOT" mount none -t sysfs /sys
+    sudo chroot "$LIVE_ROOT" mount none -t devpts /dev/pts
+    if ! rebuild_casper_initrd_from_rootfs; then
+        unmount_live_root
+        exit 1
+    fi
+    unmount_live_root
+
+    print_ok "Refreshing the Live payload from the customized rootfs..."
+    prepare_live_grub_font
+    export_live_payload
+    restore_live_efi_staging || exit 1
+
+    build_iso
+    print_ok "ISO rebuilt from the customized Live root."
 }
 
 # Business call tree (in execution order; shell commands and logging omitted):
 # main
-# ├── prompt_startup_cleanup [asks before cleaning stale mounts]
+# ├── prompt_startup_cleanup [warns about stale mounts before the build]
 # ├── bind_signal
 # │   └── umount_on_exit [registered EXIT callback, runs on exit]
-# ├── clean [preserves cached .deb files when enabled]
 # ├── prepare_iso_directory
 # ├── run_chroot_live -> image/casper payload + GRUB font
 # │   ├── download_base_system
@@ -818,6 +1022,7 @@ function prompt_startup_cleanup() {
 # │   │   └── /root/mods/install_all_mods.sh [inside Live chroot]
 # │   ├── preserve_deb_cache -> apt-cache/live [snapshot after apt]
 # │   ├── umount_folders
+# │   ├── cleanup_live_image [backup .deb, then trim builder-only files]
 # │   ├── prepare_live_grub_font
 # │   └── export_live_payload -> squashfs, kernel, initrd, manifest, size
 # ├── run_chroot_ubuntu -> image/isolinux/live-efi/ official signed bootloaders
@@ -829,35 +1034,29 @@ function prompt_startup_cleanup() {
 #     ├── generate_live_grub_config
 #     └── prepare_live_efi -> efiboot.img
 #
-# BUILD_STAGE=iso (`make iso`) reuses the tree above without rebuilding it:
-# ├── iso_stage_precheck [requires existing rootfs, payload and EFI inputs]
-# ├── bind_signal
-# ├── rebuild_initrd_from_final_rootfs
-# │   ├── mount_folders -> mod 99 rebuild -> umount_folders
-# │   └── export_live_payload [refresh squashfs from the customized rootfs]
-# └── build_iso [verify_final_live_initrd -> ISO]
+# Optional modes:
+# --chroot -> if no built root exists, build the system (no ISO) first; then
+#             unmount_live_root -> bind mounts -> interactive shell -> unmount
+# --iso    -> unmount_live_root -> cleanup_live_image [backup .deb, then trim]
+#             -> prepare_live_grub_font -> export_live_payload
+#             -> restore_live_efi_staging -> build_iso
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     cd "$SCRIPT_DIR"
-    case "${BUILD_STAGE:-full}" in
-        # `make iso`: reuse the customized rootfs. No clean, no debootstrap,
-        # no mods phase, so anything installed in `make chroot` is preserved.
-        iso)
-            iso_stage_precheck
-            bind_signal
-            rebuild_initrd_from_final_rootfs
-            build_iso
-            echo "$0 - ISO packaging completed."
+    case "${1:-}" in
+        --chroot)
+            enter_chroot_mode
             ;;
-        full|*)
-            prompt_startup_cleanup
-            bind_signal
-            clean
-            prepare_iso_directory
-            run_chroot_live
-            run_chroot_ubuntu
-            build_iso
-            echo "$0 - Build completed."
+        --iso)
+            regenerate_iso_mode
+            ;;
+        "")
+            build_from_scratch
+            ;;
+        *)
+            print_error "Unknown option: $1"
+            echo "Usage: $0 [--chroot|--iso]" >&2
+            exit 1
             ;;
     esac
 fi
