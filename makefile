@@ -53,8 +53,8 @@ help:
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts"
 	@echo "  make bootstrap                    Validate environment and deps"
-	@echo "  make chroot                       Enter Live chroot (build first if missing); initrd rebuilt on exit"
-	@echo "  make iso                          Rebuild ISO from customized root; initrd rebuilt + verified"
+	@echo "  make chroot                       Enter Live chroot (build first if missing); no initrd rebuild"
+	@echo "  make iso                          Rebuild initrd from final rootfs, then repack ISO + verify"
 	@echo "  make buildtorrent                 Generate torrents for dist/*.iso"
 
 bootstrap: fix-perms

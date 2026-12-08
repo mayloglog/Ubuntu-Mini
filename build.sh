@@ -925,16 +925,13 @@ function enter_chroot_mode() {
 
     echo
     print_ok "Entering the Live root chroot. Type 'exit' or press Ctrl-D to return."
-    print_warn "Changes stay in $LIVE_ROOT; run 'make iso' to rebuild the ISO."
+    print_warn "Changes stay in $LIVE_ROOT; run 'make iso' to rebuild the initrd and ISO."
     sudo chroot "$LIVE_ROOT" "$shell" "${shell_args[@]}" || true
 
     # The chroot is still mounted here; the EXIT trap unmounts it later.
-    # Rebuild from the FINAL rootfs so a hand-installed desktop cannot leave
-    # a stale or dracut initrd in the ISO. Failure aborts the session.
-    if ! rebuild_casper_initrd_from_rootfs; then
-        print_error "Chroot session ended but the Live initrd could not be rebuilt"
-        exit 1
-    fi
+    # The initrd is intentionally NOT rebuilt here. `make iso` is the single
+    # rebuild point: it regenerates the casper initrd from the FINAL rootfs
+    # before export_live_payload recompresses the squashfs.
 
     # Save packages downloaded during the manual session before any later
     # clean; archives already in apt-cache are skipped.
@@ -982,8 +979,10 @@ function regenerate_iso_mode() {
     # packages installed during the manual chroot survive a later make clean.
     cleanup_live_image
 
-    # Final safety net: remount and regenerate the initrd from the FINAL rootfs
-    # before packaging. This also catches edits made without `make chroot`.
+    # The single initrd rebuild point: remount and regenerate the casper initrd
+    # from the FINAL rootfs BEFORE export_live_payload recompresses squashfs.
+    # Intentionally not done on `make chroot` exit; run `make iso` after any
+    # manual change. This also catches edits made without `make chroot`.
     print_ok "Mounting chroot for the final initrd rebuild..."
     sudo mount --bind /dev "$LIVE_ROOT/dev"
     sudo mount --bind /run "$LIVE_ROOT/run"
@@ -1037,8 +1036,10 @@ function regenerate_iso_mode() {
 # Optional modes:
 # --chroot -> if no built root exists, build the system (no ISO) first; then
 #             unmount_live_root -> bind mounts -> interactive shell -> unmount
+#             (NO initrd rebuild here; run --iso after manual changes)
 # --iso    -> unmount_live_root -> cleanup_live_image [backup .deb, then trim]
-#             -> prepare_live_grub_font -> export_live_payload
+#             -> bind mounts -> rebuild_casper_initrd_from_rootfs -> unmount
+#             -> prepare_live_grub_font -> export_live_payload [squashfs]
 #             -> restore_live_efi_staging -> build_iso
 # =============   main  ================
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
