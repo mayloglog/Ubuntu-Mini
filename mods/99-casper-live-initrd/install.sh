@@ -27,9 +27,22 @@ if [[ "$need_casper" == 1 || "$need_initramfs_tools" == 1 ]]; then
     [[ "$need_initramfs_tools" == 1 ]] && missing="$missing initramfs-tools"
     print_ok "Installing missing Live initrd packages:$missing"
 
-    # initramfs-tools Conflicts with dracut. Try a normal install first so apt
-    # can resolve the conflict on its own; only remove dracut explicitly if
-    # apt refuses (older roots where another package pins it).
+    # `make iso` trims /var/lib/apt/lists in cleanup_live_image() BEFORE it
+    # calls this self-heal, so a plain apt-get install reports
+    # "no installation candidate" with an empty package index. Refresh the
+    # lists here so the repair can actually resolve the packages. On a fresh
+    # full build mod 01 already installed both, so this branch never runs.
+    print_ok "Refreshing APT lists before repairing the Live initrd..."
+    if ! DEBIAN_FRONTEND=noninteractive apt-get update; then
+        print_error "apt-get update failed; cannot repair casper/initramfs-tools"
+        exit 1
+    fi
+    judge "Refresh APT lists for Live initrd repair"
+
+    # initramfs-tools Conflicts with dracut. A desktop meta-package such as
+    # cinnamon-desktop-environment can pull dracut in, which makes apt remove
+    # casper/initramfs-tools. Try a normal install first so apt resolves the
+    # conflict itself; only remove dracut explicitly if apt still refuses.
     if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         casper initramfs-tools; then
         if dpkg-query -W -f='${Status}' dracut 2>/dev/null \
