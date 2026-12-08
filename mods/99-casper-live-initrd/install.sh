@@ -9,6 +9,50 @@ set -u
 
 print_ok "Building the standard Ubuntu casper Live initrd..."
 
+# An older rootfs (or one built before the casper switch) may contain only
+# dracut. `make chroot` enters an existing rootfs without re-running mod 01,
+# and desktop packages do not install casper. Official Ubuntu Live media still
+# boots with initramfs-tools + casper, so install them here if absent. This is
+# idempotent: on a fresh full build mod 01 has already installed both.
+need_casper=0
+need_initramfs_tools=0
+dpkg-query -W -f='${Status}' casper 2>/dev/null \
+    | grep -q '^install ok installed' || need_casper=1
+dpkg-query -W -f='${Status}' initramfs-tools 2>/dev/null \
+    | grep -q '^install ok installed' || need_initramfs_tools=1
+
+if [[ "$need_casper" == 1 || "$need_initramfs_tools" == 1 ]]; then
+    missing=""
+    [[ "$need_casper" == 1 ]] && missing="casper"
+    [[ "$need_initramfs_tools" == 1 ]] && missing="$missing initramfs-tools"
+    print_ok "Installing missing Live initrd packages:$missing"
+
+    # initramfs-tools Conflicts with dracut. Try a normal install first so apt
+    # can resolve the conflict on its own; only remove dracut explicitly if
+    # apt refuses (older roots where another package pins it).
+    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        casper initramfs-tools; then
+        if dpkg-query -W -f='${Status}' dracut 2>/dev/null \
+            | grep -q '^install ok installed'; then
+            print_ok "Removing dracut (conflicts with initramfs-tools)..."
+            DEBIAN_FRONTEND=noninteractive apt-get remove -y dracut
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                casper initramfs-tools
+        else
+            print_error "Unable to install casper and initramfs-tools; check the APT sources"
+            exit 1
+        fi
+    fi
+
+    for pkg in casper initramfs-tools; do
+        if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null \
+            | grep -q '^install ok installed'; then
+            print_error "$pkg is still not installed after apt; cannot build a casper initrd"
+            exit 1
+        fi
+    done
+fi
+
 kernel_version=$(find /lib/modules -mindepth 1 -maxdepth 1 -type d \
     -printf '%f\n' 2>/dev/null | sort -V | tail -n 1 || true)
 if [[ -z "$kernel_version" ]]; then
