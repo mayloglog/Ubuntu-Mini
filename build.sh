@@ -97,6 +97,30 @@ function restore_deb_cache() {
         -exec cp -a -t "$root/var/cache/apt/archives" {} + 2>/dev/null || true
 }
 
+# Bind the persistent deb cache straight onto the chroot's archives directory
+# instead of copying archives out after every apt run. Any package downloaded
+# inside the chroot (build mods or a manual session) lands in apt-cache
+# immediately, so nothing has to be preserved afterwards. The mount is released
+# before cleanup_live_image/export_live_payload, keeping host .deb files out of
+# the squashfs, and on every exit path.
+function mount_deb_cache() {
+    local root="$1" cache="$2"
+    [[ "${KEEP_DOWNLOADED_DEBS:-0}" == "1" ]] || return 0
+    local archives="$root/var/cache/apt/archives"
+    sudo mkdir -p "$archives" "$cache"
+    mountpoint -q "$archives" 2>/dev/null && return 0
+    print_ok "Binding deb cache $cache -> $archives"
+    sudo mount --bind "$cache" "$archives"
+    judge "Bind deb cache"
+}
+
+function umount_deb_cache() {
+    local root="$1"
+    local archives="$root/var/cache/apt/archives"
+    mountpoint -q "$archives" 2>/dev/null || return 0
+    sudo umount "$archives" 2>/dev/null || sudo umount -lf "$archives" 2>/dev/null || true
+}
+
 function prepare_iso_directory() {
     print_ok "Creating image directory..."
     mkdir -p image/{casper,isolinux,.disk}
@@ -115,9 +139,8 @@ function run_chroot_live() {
     mount_folders
     setup_apt
     apply_mods
-    # Snapshot the freshly downloaded packages immediately after apt work, so
-    # a later failure cannot leave the cache unsaved.
-    preserve_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
+    # Downloads already went straight into apt-cache through the bind mount.
+    # umount_folders releases it before cleanup/squashfs inspect the rootfs.
     umount_folders
     cleanup_live_image
     prepare_live_grub_font
@@ -221,6 +244,9 @@ function mount_folders() {
     sudo cp -r "$SCRIPT_DIR/mods" new_building_os/root/mods
     sudo cp "$SCRIPT_DIR/args.sh" new_building_os/root/mods/args.sh
     sudo cp "$SCRIPT_DIR/shared.sh" new_building_os/root/mods/shared.sh
+
+    # From here on apt writes downloaded .deb files directly into apt-cache.
+    mount_deb_cache "$SCRIPT_DIR/new_building_os" "$APT_CACHE_DIR/live"
 }
 
 function setup_apt() {
@@ -293,6 +319,10 @@ function apply_mods() {
 }
 
 function umount_folders() {
+    # Release the cache first: cleanup_live_image and export_live_payload run
+    # after this function and must never see (or squash) the host cache tree.
+    umount_deb_cache "$SCRIPT_DIR/new_building_os"
+
     print_ok "Unmounting /proc /sys /dev/pts within chroot..."
     for mp in /dev/pts /sys /proc; do
         sudo chroot new_building_os umount "$mp" 2>/dev/null || sudo chroot new_building_os umount -lf "$mp"
@@ -796,6 +826,7 @@ function umount_on_exit() {
     sleep 2
     print_ok "Unmounting filesystems before exit..."
     local mp rc=0
+    umount_deb_cache "$SCRIPT_DIR/new_building_os"
     for mp in sys proc dev run; do
         local target="$SCRIPT_DIR/new_building_os/$mp"
         mountpoint -q "$target" 2>/dev/null || continue
@@ -820,7 +851,7 @@ function umount_on_exit() {
 function find_stale_mounts() {
     local root sub
     for root in new_building_os official_ubuntu_os; do
-        for sub in sys proc dev/pts dev run; do
+        for sub in var/cache/apt/archives sys proc dev/pts dev run; do
             if [[ -e "$root/$sub" ]] && mountpoint -q "$root/$sub" 2>/dev/null; then
                 printf '%s\n' "$root/$sub"
             fi
@@ -890,6 +921,8 @@ function check_live_root() {
 # into a new squashfs or bind-mounted on top of by a second chroot session.
 function unmount_live_root() {
     local mp target
+    # Release the deb cache on every chroot/iso exit path.
+    umount_deb_cache "$LIVE_ROOT"
     # dev/pts must go before dev, otherwise dev may stay busy.
     for mp in dev/pts sys proc dev run; do
         target="$LIVE_ROOT/$mp"
@@ -913,6 +946,9 @@ function enter_chroot_mode() {
     sudo chroot "$LIVE_ROOT" mount none -t sysfs /sys
     sudo chroot "$LIVE_ROOT" mount none -t devpts /dev/pts
     judge "Mount chroot filesystems"
+    # Everything apt downloads during the manual session goes straight into
+    # apt-cache, and is released with the other mounts on exit.
+    mount_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live"
 
     # Unmount even if the shell is killed or exits with an error.
     trap unmount_live_root EXIT
@@ -933,10 +969,8 @@ function enter_chroot_mode() {
     # rebuild point: it regenerates the casper initrd from the FINAL rootfs
     # before export_live_payload recompresses the squashfs.
 
-    # Save packages downloaded during the manual session before any later
-    # clean; archives already in apt-cache are skipped.
-    preserve_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live" || true
-    preserve_deb_cache "$SCRIPT_DIR/official_ubuntu_os" "$APT_CACHE_DIR/boot" || true
+    # No cache copy needed: the bind mount already stored every download in
+    # apt-cache. The EXIT trap releases it together with the other mounts.
     print_ok "Chroot session finished; filesystems are being unmounted."
 }
 
@@ -989,6 +1023,9 @@ function regenerate_iso_mode() {
     sudo chroot "$LIVE_ROOT" mount none -t proc /proc
     sudo chroot "$LIVE_ROOT" mount none -t sysfs /sys
     sudo chroot "$LIVE_ROOT" mount none -t devpts /dev/pts
+    # mod 99 can install casper/initramfs-tools; route those downloads into
+    # apt-cache instead of leaving them in the rootfs for the squashfs.
+    mount_deb_cache "$LIVE_ROOT" "$APT_CACHE_DIR/live"
     if ! rebuild_casper_initrd_from_rootfs; then
         unmount_live_root
         exit 1
@@ -1014,13 +1051,12 @@ function regenerate_iso_mode() {
 # │   ├── download_base_system
 # │   │   ├── bootstrap_ubuntu_root -> new_building_os/ [--cache-dir=apt-cache/live]
 # │   │   └── restore_deb_cache -> apt-cache/live into chroot archives [before apt]
-# │   ├── mount_folders
+# │   ├── mount_folders [also bind-mounts apt-cache/live onto archives]
 # │   ├── setup_apt
 # │   │   └── configure_ubuntu_sources
 # │   ├── apply_mods
 # │   │   └── /root/mods/install_all_mods.sh [inside Live chroot]
-# │   ├── preserve_deb_cache -> apt-cache/live [snapshot after apt]
-# │   ├── umount_folders
+# │   ├── umount_folders [releases the deb cache before cleanup/export]
 # │   ├── cleanup_live_image [backup .deb, then trim builder-only files]
 # │   ├── prepare_live_grub_font
 # │   └── export_live_payload -> squashfs, kernel, initrd, manifest, size
@@ -1035,10 +1071,12 @@ function regenerate_iso_mode() {
 #
 # Optional modes:
 # --chroot -> if no built root exists, build the system (no ISO) first; then
-#             unmount_live_root -> bind mounts -> interactive shell -> unmount
+#             unmount_live_root -> bind mounts incl. deb cache -> interactive
+#             shell -> unmount_live_root on exit
 #             (NO initrd rebuild here; run --iso after manual changes)
 # --iso    -> unmount_live_root -> cleanup_live_image [backup .deb, then trim]
-#             -> bind mounts -> rebuild_casper_initrd_from_rootfs -> unmount
+#             -> bind mounts incl. deb cache -> rebuild_casper_initrd_from_rootfs
+#             -> unmount_live_root before export/squashfs
 #             -> prepare_live_grub_font -> export_live_payload [squashfs]
 #             -> restore_live_efi_staging -> build_iso
 # =============   main  ================

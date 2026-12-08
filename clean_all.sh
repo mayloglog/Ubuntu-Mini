@@ -13,6 +13,14 @@ source "$SCRIPT_DIR/args.sh"
 
 function clean_all() {
     echo "Cleaning up..."
+    # Release any lingering deb-cache bind mount BEFORE touching the chroot
+    # trees: rm -rf through a live mount would delete the host apt-cache.
+    local archives
+    for root in new_building_os official_ubuntu_os; do
+        archives="$SCRIPT_DIR/$root/var/cache/apt/archives"
+        mountpoint -q "$archives" 2>/dev/null || continue
+        sudo umount "$archives" 2>/dev/null || sudo umount -lf "$archives" 2>/dev/null || true
+    done
     # Preserve downloaded packages before removing the chroots, so a
     # `make clean` after a failed build does not discard downloaded packages.
     # Archives already in the cache are skipped (cp -n), never overwritten.

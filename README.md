@@ -71,7 +71,7 @@ make customize asks for 8 values (input boxes, no dialog-only --form); make menu
 
 **APT server**: a mirror replaces system sources and uses Ubuntu's official keyring, without probing for custom keys. A custom signed repo is written to CUSTOM_APT_SERVER; the script probes common key URLs and saves the key to keys/custom-archive-keyring.gpg, then adds a deb822 source at <server>/artifacts/<name>/ (suite <codename>-addon, component main). Override via make menuconfig → **Repositories** or edit CUSTOM_APT_KEY_URL, CUSTOM_APT_REPO_PATH, CUSTOM_APT_SUITE, CUSTOM_APT_COMPONENTS in args.sh.
 
-**Deb cache**: with KEEP_DOWNLOADED_DEBS=yes, packages are cached in apt-cache/live/ (boot root: apt-cache/boot/) and restored into the chroot's /var/cache/apt/archives/ before apt installs, with a snapshot taken again after installation. Downloaded .deb files are backed up first, then builder-only leftovers (apt lists, logs, temporary files, build-time SSH keys) are removed just before the squashfs export. Chroot files themselves are kept until make clean. mksquashfs excludes the archives directory so the ISO stays small. Only complete .deb files are reused; archives already in apt-cache/ are skipped on every backup, with no duplicate copies or overwrites, and apt update still needs network. This feature targets repeated build testing or unstable network scenarios — every build can reuse already downloaded packages.
+**Deb cache**: with KEEP_DOWNLOADED_DEBS=yes, apt-cache/live/ is bind-mounted directly onto the Live root's /var/cache/apt/archives/ during `make` and `make chroot` (the bootloader root still uses the older copy-back path via apt-cache/boot/). Every .deb downloaded by apt lands in the persistent cache immediately, so there is no copy-out or restore step. The mount is released before cleanup_live_image/export_live_payload, keeping host packages out of the squashfs, and again on every chroot exit or build failure. Builder-only leftovers (apt lists, logs, temporary files, build-time SSH keys) are trimmed before export; chroot files stay until make clean. Only complete .deb files are reused, with no duplicate copies or overwrites, and apt update still needs network. This feature targets repeated build testing or unreliable networks.
 
 ### Startup cleanup prompt
 
@@ -165,7 +165,7 @@ make customize 依次询问 8 项（通用输入框，不依赖 dialog 专有的
 
 **APT 服务器**：镜像会替换系统源并使用 Ubuntu 官方 keyring，不探测自定义 key；自定义签名仓库写入 CUSTOM_APT_SERVER，脚本探测常见 key 地址并保存到keys/custom-archive-keyring.gpg，生成 deb822 源 <服务器>/artifacts/<系统名>/（suite <代号>-addon，组件 main）。布局不同时可在 make menuconfig 的 **Repositories** 或修改 args.sh 中的 CUSTOM_APT_KEY_URL、CUSTOM_APT_REPO_PATH、CUSTOM_APT_SUITE、CUSTOM_APT_COMPONENTS。
 
-**deb 缓存**：当KEEP_DOWNLOADED_DEBS=yes 时，包缓存于 apt-cache/live/（引导根为 apt-cache/boot/），在 apt 装包前放回 chroot 的 /var/cache/apt/archives/；装包后再快照；导出 squashfs 前会先备份 .deb，再清理构建残留（apt lists、日志、临时文件、构建时 SSH 密钥），chroot 文件本身保留到 make clean。mksquashfs 排除 archives 目录，不会增大 ISO。只复用完整的 .deb；每次备份都会跳过 apt-cache/ 中已有的包，不会重复复制或覆盖，apt update 仍需联网。本功能应对的是需要重复构建测试或网络不稳定场景，每次构建均可重复利用已下载包。
+**deb 缓存**：当 KEEP_DOWNLOADED_DEBS=yes 时，`make` 与 `make chroot` 会把 apt-cache/live/ 直接 bind mount 到 Live 根的 /var/cache/apt/archives/（引导根 apt-cache/boot/ 仍沿用拷回方式）。apt 下载的任何 .deb 会实时落入缓存，不再需要装包后复制或装包前放回。挂载会在 cleanup_live_image/export_live_payload 之前卸载，宿主缓存不会进入 squashfs；每次退出 chroot 或构建失败时也会自动卸载。导出前仅清理构建残留（apt lists、日志、临时文件、构建时 SSH 密钥），chroot 文件保留到 make clean。只复用完整的 .deb，不会重复复制或覆盖；apt update 仍需联网。本功能应对重复构建测试或网络不稳定场景。
 
 ### 启动时的挂载清理提示
 
