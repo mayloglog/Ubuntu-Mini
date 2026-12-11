@@ -4,7 +4,7 @@
 
 A fork of AnduinOS-2 that now builds a **minimal, bootable Ubuntu Live ISO** as a clean base for [Cubic](https://cubic-wizard.github.io/) or manual chroot customization. All AnduinOS package names, branding repos, themes, installer, Live hooks and persistence logic have been removed.
 
-If you prefer to customize a Fedora system, see my other project [fedora-Mini](https://github.com/mayloglog/cubic_fedora).
+If you prefer to customize a Fedora system, see my other project [fedora-Mini](https://github.com/mayloglog/fedora-Mini).
 
 ### Common commands
 
