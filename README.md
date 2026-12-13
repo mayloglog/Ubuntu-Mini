@@ -1,8 +1,8 @@
-# Minimal Ubuntu Base Builder (AnduinOS-2 fork)
+# Minimal Ubuntu Base Builder
 
 > Language / 语言: English | [中文](docs/README.zh-CN.md)
 
-A fork of AnduinOS-2 that now builds a **minimal, bootable Ubuntu Live ISO** as a clean base for [Cubic](https://cubic-wizard.github.io/) or manual chroot customization. All AnduinOS package names, branding repos, themes, installer, Live hooks and persistence logic have been removed.
+Derived from **AnduinOS-2**, this project aims to let ordinary users generate a **minimal, bootable Ubuntu Live ISO** with as few commands as possible. It is a clean base for later customization with [Cubic](https://cubic-wizard.github.io/) or by hand in chroot, and is especially useful for users who want to build their own Linux and generate an installable ISO for batch deployment. All AnduinOS package names, branding repos, themes, installer, Live hooks and persistence logic have been removed.
 
 If you prefer to customize a Fedora system, see my other project [fedora-Mini](https://github.com/mayloglog/fedora-Mini).
 
