@@ -5,6 +5,8 @@
 本项目从 **AnduinOS-2** 分支而来，目的是为了让普通用户、用最少的命令也可以轻松生成一个**最小、可引导的 Ubuntu Live ISO**，作为后续用 [Cubic](https://cubic-wizard.github.io/) 或者手工chroo定制的干净底座，特别适合于想要自己定制Linux，并生成可安装ISO用于批量部署的用户。AnduinOS 的包名、品牌仓库、主题、安装器、Live hook 与持久化逻辑均已移除。
 如果你更喜欢定制fedora系统，可以使用我的另一个项目[fedora-Mini](https://github.com/mayloglog/fedora-Mini)。
 
+如果你更喜欢定制 Arch/Manjaro 系统，可以使用我的另一个项目 [arch-mini](https://github.com/mayloglog/arch-mini)。
+
 ### 常用命令
 
 ```bash

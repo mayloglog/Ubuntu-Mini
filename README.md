@@ -6,6 +6,8 @@ Derived from **AnduinOS-2**, this project aims to let ordinary users generate a 
 
 If you prefer to customize a Fedora system, see my other project [fedora-Mini](https://github.com/mayloglog/fedora-Mini).
 
+If you prefer an Arch/Manjaro base, see my other project [arch-mini](https://github.com/mayloglog/arch-mini).
+
 ### Common commands
 
 ```bash
