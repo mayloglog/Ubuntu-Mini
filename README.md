@@ -4,9 +4,7 @@
 
 Derived from **AnduinOS-2**, this project aims to let ordinary users generate a **minimal, bootable Ubuntu Live ISO** with as few commands as possible. It is a clean base for later customization with [Cubic](https://cubic-wizard.github.io/) or by hand in chroot, and is especially useful for users who want to build their own Linux and generate an installable ISO for batch deployment. All AnduinOS package names, branding repos, themes, installer, Live hooks and persistence logic have been removed.
 
-If you prefer to customize a Fedora system, see my other project [fedora-Mini](https://github.com/mayloglog/fedora-Mini).
-
-If you prefer an Arch/Manjaro base, see my other project [arch-mini](https://github.com/mayloglog/arch-mini).
+If you prefer to customize Fedora or an Arch/Manjaro system, see my other two projects [fedora-Mini](https://github.com/mayloglog/fedora-Mini) or [arch-mini](https://github.com/mayloglog/arch-mini).
 
 ### Common commands
 
