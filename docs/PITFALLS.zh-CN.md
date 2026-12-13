@@ -2,7 +2,7 @@
 
 > 适用对象：在多台机器上继续推进本项目的自己 / 协作者。
 > 本文只记录**实际踩过的坑**与**当前代码中已固化的对策**，不重复 README 的用法说明。
-> 对应代码状态：`origin/master` 最新提交 `ae4b016`（2026-12-11）；构建脚本 `build.sh`。
+> 对应代码状态：HEAD `ae3990c`（2026-12-13），与 `origin/master` 同步；`ae4b016`（12-11）之后只改了 README，构建脚本未变。构建脚本 `build.sh`。
 
 ---
 
@@ -15,7 +15,9 @@
 | 令牌（token）怎么处理 | 协作 | [A3](#a3-令牌使用) |
 | `git status` 一堆文件"被修改"但内容没变 | 权限位 | [B1](#b1-权限位噪音) |
 | 误提交了构建产物目录 | 目录管理 | [B2](#b2-禁止提交的目录与临时文件) |
+| 装 `lsb-release-minimal` 报 `Unable to locate package` | 包名 | [B3](#b3-包名是-lsb-release-不是-lsb-release-minimal) |
 | TUI 看不清、按钮没有选中提示 | whiptail/newt | [C1](#c1-whiptailnewt-可读性与按钮) |
+| 列表选中行/复选框看不出焦点 | newt 配色键 | [C3](#c3-newt-无效配色键导致选中行无提示) |
 | y/n 选项用左右键选不直观 | TUI | [C2](#c2-布尔配置改为-yn-输入框) |
 | `make markiso` 找不到 | 命令改名 | [D1](#d1-make-markiso-已改名为-make-iso) |
 | `make chroot` 后没生成 ISO，或改动被覆盖 | 命令语义 | [D2](#d2-chroot-与-iso-的职责边界) |
@@ -88,6 +90,12 @@
 - 提交前务必检查，不要把这些目录带进提交（用户多次强调）。
 - 根目录曾残留 `.customize-args.44792` 临时文件（被 `.customize-*` 忽略），可安全删除。
 
+### B3. 包名是 `lsb-release` 不是 `lsb-release-minimal`
+
+- 12-04 另一台机器上构建时报 `Unable to locate package lsb-release-minimal`。
+- 源码包名虽然叫 `lsb-release-minimal`，但 Ubuntu 里**可安装的二进制包名是 `lsb-release`**；`mods/01` 已改为 `lsb-release`。
+- 身份生成并不严格依赖它（`distro-info-data` + codename 回退表才是权威），但装包失败会中断构建，所以这个坑必须避开。别看到源码包名就往 `apt install` 里填。
+
 ---
 
 ## C. TUI / 交互
@@ -109,6 +117,13 @@
 - `Downloaded Package Cache`、`Cross-version Build`、menuconfig 的缓存项，原本是 yes/no 按钮，操作不直观。
 - 已改为**通用输入框**：预填 `y`，接受 `y/yes/n/no`，说明文字写明 `Enter y or n (default: y)`。
 - 好处：不依赖 dialog 专有的 `--form`，跨终端一致性更好。
+
+### C3. newt 无效配色键导致选中行无提示
+
+- 12-04 另一台机器上有人反馈：列表项"选中/未选中"看起来完全一样。
+- 根因：`listboxselected`、`checkselected` **不是合法的 newt 调色板键**，会被静默忽略；`boldwhite` 这类前缀也不支持。
+- 已改用真实存在的键：`actlistbox`、`sellistbox`、`actsellistbox`、`actcheckbox`、`actbutton`，焦点用蓝色、当前行/按钮用青色（当前代码里焦点色是 `black,yellow`）。
+- 排查配色问题时先确认键名是否在 libnewt 支持的集合里，不要凭字面猜；改完 `shared.sh` 用 `bash -n` 验证。
 
 ---
 
@@ -192,6 +207,7 @@
 
 - `preserve_deb_cache` 和 `clean_all.sh` 都用 `cp -a -n`（`-n` = 不覆盖已存在文件）。
 - 好处：缓存中已有的 `.deb` 直接跳过，多次构建不会重复复制或覆盖；也支持多机共享同一份缓存。
+- 补充（12-08 改动）：构建与手工 chroot 会话期间，`mount_deb_cache()` 会把宿主 `apt-cache` **bind mount** 到 chroot 的 `/var/cache/apt/archives`，下载直接落进缓存、无需事后搬运；退出时 `umount_deb_cache()` 卸载。`clean_all.sh` 会先卸载再删 `new_building_os/`，否则会顺着挂载删掉宿主缓存。
 
 ### F4. 清理只在导出前、且先备份 deb
 
@@ -280,10 +296,11 @@
    - GRUB 每条启动项都带 `boot=casper`，且**没有** `iso-scan/filename`；
    - `cleanup_live_image` 先备份 deb 再清理；
    - `build_iso` 会校验 initrd 含 `scripts/casper` 且不含 dracut。
-7. 所有 apt 命令均为 `apt-get`（`grep -nE '\bapt (install|update|upgrade)' build.sh mods` 应无输出）。
-8. 提交前避开 `apt-cache/`、`dist/`、`new_building_os/`、`official_ubuntu_os/`、`image/` 等目录。
-9. 构建后若要在新机（尤其 2026 年预装 Win11）上用，用 `sbverify --list` 检查 shim 双签名，并实测一次启动。
-10. 定制完 rootfs 后一定执行 `make iso`；只跑 `make chroot` 不会更新 ISO。
+7. 所有 apt 命令均为 `apt-get`（`grep -nE '\bapt (install|update|upgrade)' build.sh mods` 应无输出）；`mods/01` 用 `lsb-release` 而非 `lsb-release-minimal`。
+8. `shared.sh` 的 newt 配色只用合法键（`actlistbox`/`sellistbox`/`actsellistbox`/`actcheckbox`），不含 `listboxselected`/`checkselected`/`boldwhite`。
+9. 提交前避开 `apt-cache/`、`dist/`、`new_building_os/`、`official_ubuntu_os/`、`image/` 等目录。
+10. 构建后若要在新机（尤其 2026 年预装 Win11）上用，用 `sbverify --list` 检查 shim 双签名，并实测一次启动。
+11. 定制完 rootfs 后一定执行 `make iso`；只跑 `make chroot` 不会更新 ISO。
 
 ---
 
