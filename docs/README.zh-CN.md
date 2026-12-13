@@ -1,8 +1,8 @@
-# Minimal Ubuntu Base Builder (AnduinOS-2 fork)
+# Minimal Ubuntu Base Builder
 
 > 语言 / Language: [English](../README.md) | 中文
 
-本项目从 **AnduinOS-2** 分支而来，目的是为了让普通用户、用最少的命令也可以轻松生成一个**最小、可引导的 Ubuntu Live ISO**，作为后续用 [Cubic](https://cubic-wizard.github.io/) 或者手工chroo定制的干净底座。AnduinOS 的包名、品牌仓库、主题、安装器、Live hook 与持久化逻辑均已移除。
+本项目从 **AnduinOS-2** 分支而来，目的是为了让普通用户、用最少的命令也可以轻松生成一个**最小、可引导的 Ubuntu Live ISO**，作为后续用 [Cubic](https://cubic-wizard.github.io/) 或者手工chroo定制的干净底座，特别适合于想要自己定制Linux，并生成可安装ISO的用户。。AnduinOS 的包名、品牌仓库、主题、安装器、Live hook 与持久化逻辑均已移除。
 如果你更喜欢定制fedora系统，可以使用我的另一个项目[fedora-Mini](https://github.com/mayloglog/fedora-Mini)。
 
 ### 常用命令
