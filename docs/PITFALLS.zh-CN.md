@@ -31,6 +31,7 @@
 | 清理把 deb 删掉了 | 清理策略 | [F4](#f4-清理只在导出前、且先备份-deb) |
 | Secure Boot / TPM 2.0 机器启动是否有问题 | 固件 | [H1](#h1-secure-boot--tpm-20) |
 | 上游提交要不要合并进来 | 上游关系 | [I1](#i1-与上游-anduinos-2-的关系) |
+| 本机没 Ubuntu 构建机 / Cubic 认不出 ISO / `whiptail` 报错等本机特有坑 | 本机历史 | [J. 本机开发踩坑补充](#j-本机开发踩坑补充windows-宿主) |
 | 新机器接手先做什么 | 交接 | [交接检查清单](#交接检查清单) |
 
 ---
@@ -276,6 +277,62 @@
   - SquashFS `-b 1M` 块的基准结论（小块收益 <1%，却让镜像增大 34–73MiB、USB 校验变慢）——反向印证本项目 `-b 1M` 的选择正确。
   - apt 保留 deb 缓存的思路（已落地，见 [F](#f-apt-与-deb-缓存)）。
 - 佐证：Linux Mint 官方 ISO 在 2026 年仍用 `casper` + `boot=casper`，说明 Casper 对"可定制 Live 底版"是主流且稳健的选择。
+
+---
+
+## J. 本机开发踩坑补充（Windows 宿主）
+
+> 本章由**本机 2026-12-03～12-08 的开发日志**补充。A～I 由另一台机器在 12-13 整理，已覆盖 git、TUI、缓存、启动链、dracut 冲突等主要坑；这里只收录本机特有、正文尚未成段记录的部分。
+> 本机代码状态：`HEAD 476caa3`，与 `origin/master` 同步（0/0），下文涉及的修复均已提交推送。文档开头标注的 `ae3990c` 是 A～I 作者写文档时的状态，之后本仓库又有 README 修正和两次 `Add files via upload`，不必按它回退。
+
+### J0. 本机最大的限制：没有 Ubuntu 构建机
+
+本机是 **Windows + Git Bash**，工作区在 `D:\GitHub\AnduinOS-2`，跑不了 `debootstrap`、`apt`、`mksquashfs`、chroot mount，`make` 无法完整执行。因此：
+
+- 本机 AI 能做的验证只有静态项：`bash -n`、`make -n` 目标展开、stub 模拟（dialog 输入、缓存复制、配色、GRUB 配置）、call-tree 检查。
+- **实际 ISO 构建、VirtualBox 启动、Cubic 导入都由用户在 Ubuntu 构建机上完成**。不要声称"已验证构建成功"；验证到哪一步就如实说到哪一步。
+- `.gitignore` 已排除构建产物，但 `.workbuddy/`（本项目数据目录）**不要删除、也不要提交**；本机日志就放在里面，提交前用 `git status --short` 逐项确认。
+
+### J1. Cubic 认不出 ISO：`casper/` 布局 vs `LiveOS/`（本项目立身之本）
+
+本项目是给 **Cubic** 定制用的最小 Ubuntu Live 底版。第一次构建成功后 Cubic 卡在 "Analyze source disk"，日志报 `casper directory Empty` / `squashfs file name Empty`，根因是 ISO 用了 dracut 风格的 `LiveOS/rootfs.squashfs`，而 Cubic 硬找 Ubuntu 标准的 `casper/filesystem.squashfs`（`filesystem.manifest`、`filesystem.size` 它认得，所以只有 squashfs 报空）。
+
+- 修复：整个 Live payload 改为 Ubuntu 标准 `casper/` 布局 —— `image/casper/filesystem.squashfs`、`vmlinuz`、`initrd`、`filesystem.manifest`、`filesystem.size`、`README.diskdefines` 全部对齐；dracut 引导参数用 `rd.live.dir=casper rd.live.squashimg=filesystem.squashfs` 定位。当前 `build.sh` 中的 mksquashfs 目标已是 `image/casper/filesystem.squashfs`。
+- 这是**布局改名**，squashfs 内容/压缩/启动流程没变；改完必须重新构建 ISO，Cubic 才会认。
+- 关联坑：同一批构建还出现 ISO 被识别成 Debian/Ubuntu hybrid（`/etc/os-release` 是 Debian 底 + dracut Live initrd）。已加 `mods/03-ubuntu-identity-mod` 规范化 `ID=ubuntu`、`ID_LIKE=debian`、`UBUNTU_CODENAME`、`/etc/lsb-release`、`/etc/issue`，发行号用 `distro-info-data` + codename 回退表。别指望 debootstrap 出来的 os-release 天然是 Ubuntu。
+- 早期还试过 dracut 的 `dmsquash-live-autooverlay` 模块，`check()` 失败（`Module 'dmsquash-live-autooverlay' cannot be installed`）；后来整体切回 casper + initramfs-tools，这个模块已不在代码里，不用再碰。
+
+### J2. `whiptail` 的三个交互报错（本机逐个撞出来）
+
+1. **`--form: 未知的选项`**：`make customize` 在目标机上直接失败，因为 **whiptail 不支持 `--form`**（那是 dialog 专有的）。已改成每个字段一个 `--inputbox`、缓存项用 `--yesno`；正文 C2 记了结果，这里补的是触发原因（whiptail 无 `--form`）。
+2. **镜像 URL 被误判成签名仓库，报 7 个 curl 404**：用户填 `http://mirrors.aliyun.com/ubuntu`，旧脚本把任何 URL 都当"自定义签名仓库"去找 key，找不到就硬失败。已改为先用 `--menu` 让用户选 `Ubuntu mirror` 还是 `Custom signed repository`：mirror 模式只校验 `<server>/dists/<suite>/Release`、清空 `CUSTOM_APT_*`、不需要 key；custom 模式才探测 key，且 404 静默。另注意 whiptail/dialog 的 `--menu` 选择写 stderr，脚本里做了 `3>&1 1>&2 2>&3` 交换流。
+3. **codename 用陈旧值导致校验错**：新增 `Ubuntu codename` 输入框（`TARGET_UBUNTU_VERSION`）时，mirror 校验必须用**刚输入的** codename，不能用 args.sh 里的旧值；`CUSTOM_APT_SUITE` 也要在 codename 写入之后派生。跨版本开关 `ALLOW_CROSS_VERSION_BUILD` 是第 7 个字段，专门解决老服务器 args.sh 没有该键导致的严格 codename 报错——`set_val` 会为旧文件**追加**缺失键。
+
+### J3. OS 检测：从 `lsb_release -i` 迁移到 `/etc/os-release`
+
+- 本机构建机是 Linux Mint，旧的 `lsb_release -i | grep Ubuntu|Debian|Tuxedo` 误判。已改为读 `/etc/os-release` 的 `ID` / `ID_LIKE`，Mint、Pop!_OS 等衍生版都能过；不支持的系统弹 whiptail `--msgbox` 并打印原因后退出。
+- 宿主 codename 取值顺序固定为 `UBUNTU_CODENAME` → `VERSION_CODENAME` → `lsb_release -cs`，避免 Mint 自己的 codename 造成假性版本不匹配。
+- 相关包名坑见正文 [B3](#b3-包名是-lsb-release-不是-lsb-release-minimal)：`lsb-release-minimal` 是源码包名，可安装的二进制包是 `lsb-release`。
+
+### J4. apt/deb 缓存的四层防护与"删错 restore"事故
+
+正文 F 已记缓存策略，这里补本机踩出来的具体事故与教训：
+
+- **`apt install` 装完即删 deb**：1GB 下载只剩 ~60MB 缓存，绝大部分其实是 `apt update` 索引（`Contents-amd64`）。脚本内 apt 全部改 `apt-get`，并写 `99-keep-downloaded-debs` 覆盖手工 chroot 的 `apt install`（见正文 F1）。
+- **`mods/85` 无条件删 archives**：`find /var/cache/apt/archives -mindepth 1 -delete` 在每次构建末尾清空 deb，而 mksquashfs 本来就排除该目录，删除毫无收益。已改为 `KEEP_DOWNLOADED_DEBS!=1` 才删、开启时只清 `lock`/`partial`。
+- **`--cache-dir` 与 `restore_deb_cache` 是两个不同阶段，缺一不可**：`debootstrap --cache-dir` 只缓存 debootstrap 自己拉的少量 base 包（ca-certificates/wget/dbus-bin），**不会**把 ~1GB 的 `.deb` 喂进新 chroot 的 `/var/cache/apt/archives/` 供后续 `apply_mods` apt-install 用。本机曾误以为二者重复、删掉了 `restore_deb_cache`，导致 chroot 启动时缓存不被复制——已恢复，两者并存（current `build.sh` call-tree 同时列出 `--cache-dir=apt-cache/live` 与 `restore_deb_cache`）。
+- **`clean_all.sh` 删 chroot 前必须先备份 deb**，否则 `make clean` 丢缓存；`cp -a -n` 跳过已有文件，支持多机共享。
+
+### J5. `set -e` 下的两个"非致命却中断构建"
+
+- **`systemctl disable ssh.service ssh.socket` 失败**：最小根里没有 openssh，`set -e` 下 `Failed to disable unit: Unit ... does not exist` 直接中止。已改为遍历 `/etc/systemd/system`、`/run/systemd/system`、`/lib/systemd/system`、`/usr/lib/systemd/system`，只 disable 确实存在的 unit 并 `|| true`（chroot 里 systemd 不是 PID 1，不能直接问它）。
+- **locale 时序**：`args.sh` 早期把 `LC_ALL=en_US.UTF-8`，但 mod 82 才生成该 locale，之前的 dracut 步骤刷 `setlocale` 警告。已改用**始终存在**的 `C.UTF-8`（当前 `args.sh` 为 `LC_ALL=C.UTF-8` / `LANG=C.UTF-8`），镜像里仍由 mod 82 生成 `en_US.UTF-8`。
+
+### J6. 压缩与 README 的两个本机约定
+
+- **`mksquashfs` 的 xz 不支持 `-Xcompression-level`**：早期设 `xz -Xcompression-level 9` 报 `Unrecognised compressor option`；只有 zstd/gzip 支持该选项。xz 分支改为 `-comp xz -Xdict-size 100%`（字典=1M 块大小，压缩率最高），zstd/gzip/lzo/lz4 分支不变（见正文 quick ref 的压缩项）。
+- **README 不用行内反引号**：用户明确 GitHub 上行尾的行内 `code` 渲染难看，已剥掉全部成对反引号（保留 fenced code block）。新增 README 内容时沿用这一风格；双语 README 顶部有语言切换行，中文在 `docs/README.zh-CN.md`（LICENSE 相对路径要写 `../LICENSE`）。
+- **去品牌化残留**：本项目已从 AnduinOS 分叉为最小 Ubuntu 底版，曾集中清掉 APKG/APT 配置变量、`anduinos.sources`、GRUB 主题/品牌参数/29 地区菜单、AnduinOS initrd 路径、`tests/` 目录、`OSS.md`、`logo.svg` 等。看到上游品牌字样不要"恢复"，按正文 [I1](#i1-与上游-anduinos-2-的关系) 的定位判断。
 
 ---
 
