@@ -10,7 +10,7 @@ If you prefer to customize Fedora or an Arch/Manjaro system, see my other two pr
 
 ```bash
 make            # full build from scratch
-make customize  # set name, version, Ubuntu codename, APT server, deb cache
+make cfg        # (alias of make customize) set name, version, Ubuntu codename, APT server, deb cache
 make menuconfig # full terminal config menu
 make chroot     # build if missing, enter Live root (no initrd rebuild)
 make iso        # rebuild initrd from final rootfs, then repack ISO + verify
@@ -23,7 +23,15 @@ Outputs go to dist/ (ISO and matching .sha256).
 
 ### Customizing a built system by hand
 
-The rootfs stays in new_building_os/. make chroot builds it from scratch first if missing, then opens an interactive root shell (it binds /dev, /run, /proc, /sys, /dev/pts and unmounts them on exit). After changing packages or files, make iso re-exports /casper/vmlinuz, initrd, filesystem.manifest, filesystem.squashfs and filesystem.size, reuses the signed EFI bootloaders from the first build, and writes a fresh ISO. It does not rerun debootstrap, apt upgrade or mods/, so manual changes survive. When the system is missing, make chroot builds it together with the boot assets and image/, but generates no ISO.
+The recommended workflow is: `make cfg` to set system parameters → `make chroot` to build the minimal base and enter the chroot environment → install your own desktop environment and packages in the chroot, configure your own system settings and working environment → exit the `chroot`, then use `make iso` to pack it into an ISO.
+
+Running `make` directly produces a complete minimal ISO in a single step.
+
+Boot the ISO from dist/ to verify it, or open it with Cubic to continue customizing.
+
+The rootfs stays in new_building_os/. `make chroot` builds it from scratch first if missing, then opens an interactive `root shell` (it binds /dev, /run, /proc, /sys, /dev/pts and unmounts them on exit). After changing packages or files, make iso re-exports /casper/vmlinuz, initrd, filesystem.manifest, filesystem.squashfs and filesystem.size, reuses the signed EFI bootloaders from the first build, and writes a fresh ISO. It does not rerun debootstrap, apt upgrade or mods/, so manual changes survive. When the system is missing, make chroot builds it together with the boot assets and image/, but generates no ISO.
+
+All apt packages downloaded during the build are kept in the apt-cache directory and reused on every build — this avoids re-downloading when the network is unstable or a build fails, and makes repeated build testing convenient.
 
 make iso is the single initrd rebuild point for a customized root: it remounts the rootfs and regenerates the casper initrd from the FINAL rootfs BEFORE export_live_payload recompresses the squashfs. make chroot deliberately does not rebuild anything on exit, so run make iso after any manual change. A plain make still runs mods/99-casper-live-initrd at the end of its mod phase. build_iso() refuses to embed an initrd that lacks scripts/casper or contains dracut files. This matters because a hand-installed desktop (notably Cinnamon) hard-depends on initramfs-tools, whose hook can overwrite the initrd and leave a stale/dracut one that drops into an emergency shell. Module 99 runs last, so the initrd always matches the final rootfs regardless of which desktop is installed. If the rootfs came from an older build and contains only dracut, module 99 installs casper and initramfs-tools automatically before rebuilding (removing dracut if apt cannot resolve the conflict).
 

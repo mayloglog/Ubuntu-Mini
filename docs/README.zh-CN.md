@@ -5,12 +5,11 @@
 本项目从 **AnduinOS-2** 分支而来，目的是为了让普通用户、用最少的命令也可以轻松生成一个**最小、可引导的 Ubuntu Live ISO**，作为后续用 [Cubic](https://cubic-wizard.github.io/) 或者手工chroo定制的干净底座，特别适合于想要自己定制Linux，并生成可安装ISO用于批量部署的用户。AnduinOS 的包名、品牌仓库、主题、安装器、Live hook 与持久化逻辑均已移除。
 如果你更喜欢定制fedora或Arch/Manjaro系统，可以使用我的另两个项目[fedora-Mini](https://github.com/mayloglog/fedora-Mini) 或 [arch-mini](https://github.com/mayloglog/arch-mini) 。
 
-
 ### 常用命令
 
 ```bash
 make            # 从头完整构建
-make customize  # 设置系统名、版本、Ubuntu 代号、APT 服务器、deb 缓存
+make cfg        # （=make customize）设置系统名、版本、Ubuntu 代号、APT 服务器、deb 缓存
 make menuconfig # 完整终端配置菜单
 make chroot     # 缺失时先构建，进入 Live 根（退出时不重建 initrd）
 make iso        # 基于最终根系统重建 initrd，再压缩并生成 ISO + 最终校验
@@ -23,7 +22,15 @@ make fix-perms  # 恢复可执行位与 Unix 行尾
 
 ### 手动定制已构建的系统
 
-根文件系统保留在 new_building_os/。make chroot 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 /dev、/run、/proc、/sys、/dev/pts，退出时自动卸载）。修改完成后，make iso 会重新导出 /casper/vmlinuz、initrd、filesystem.manifest、filesystem.squashfs、filesystem.size，复用首次构建的已签名 EFI 引导文件并生成新 ISO。它不会重跑 debootstrap、apt upgrade 或 mods/，手动修改不会被覆盖；系统不存在时，make chroot 会连同引导资源和 image/ 一起构建，但不会生成 ISO。
+推荐流程是：`make cfg`自定义系统参数→ `make chroot` 生成极简系统底座并进入chroot环境 →在chroot中安装你自己需要的桌面环境、包，配置你自己的系统设置、工作环境→ 退出`chroot`，使用 `make ISO`打包成ISO。
+
+直接执行 `make` 则可一步生成完整的最小化 ISO。
+
+从 dist/ 启动 ISO 验证，或用 Cubic 打开继续定制。
+
+根文件系统保留在 new_building_os/。`make chroot `在目录不存在时会先从头构建，再打开交互式 `root shell`（挂载 /dev、/run、/proc、/sys、/dev/pts，退出时自动卸载）。修改完成后，`make iso` 会重新导出 /casper/vmlinuz、initrd、filesystem.manifest、filesystem.squashfs、filesystem.size，复用首次构建的已签名 EFI 引导文件并生成新 ISO。它不会重跑 debootstrap、apt upgrade 或 mods/，手动修改不会被覆盖；系统不存在时，make chroot 会连同引导资源和 image/ 一起构建，但不会生成 ISO。
+
+所有构建时下载的apt包都会保留在apt-cache目录，每次构建都会重复读取，避免下载时网络波动或构建失败的重新下载，也方便重复构建测试。
 
 make iso 是定制根系统唯一的 initrd 重建点：它重新挂载根文件系统，在 export_live_payload 重新压缩 squashfs **之前**，基于**最终**根文件系统重建 casper initrd。make chroot 在退出时故意不做任何重建，因此手动修改后必须执行 make iso。直接运行 make 时，仍会在 mod 阶段最后执行 mods/99-casper-live-initrd。build_iso() 最后还会拒绝封装缺少 scripts/casper 或含 dracut 文件的 initrd。这一点很关键：手动安装的桌面（尤其是肉桂 Cinnamon）硬依赖 initramfs-tools，其构建钩子会覆盖 initrd，留下过期或 dracut 版本，导致启动时掉进 emergency shell。模块 99 最后执行，因此无论安装哪个桌面，initrd 都与最终根文件系统一致。如果根文件系统来自旧版脚本、里面只有 dracut，模块 99 会在重建前自动安装 casper 和 initramfs-tools（apt 无法自动解决冲突时会移除 dracut）。
 
