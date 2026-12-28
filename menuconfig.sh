@@ -133,10 +133,22 @@ edit_build() {
             "back"  "< Back"
         case "$result" in
             arch)
-                local choice
+                local choice old_source
                 choice=$($DIALOG --title "Target Architecture" --menu "Choose CPU architecture:" 0 0 2 \
                     "amd64" "Intel / AMD 64-bit (x86_64)" \
-                    "arm64" "ARM 64-bit (Snapdragon, Apple Silicon, Raspberry Pi)" 3>&1 1>&2 2>&3) && set_val TARGET_ARCH "$choice"
+                    "arm64" "ARM 64-bit (Snapdragon, Apple Silicon, Raspberry Pi)" 3>&1 1>&2 2>&3) || continue
+                old_source=$(get APT_SOURCE)
+                set_val TARGET_ARCH "$choice"
+                # Keep the official Ubuntu source in sync with the architecture;
+                # user-supplied mirrors are left untouched.
+                case "$old_source" in
+                    ""|http://archive.ubuntu.com/ubuntu/|https://archive.ubuntu.com/ubuntu/|http://ports.ubuntu.com/ubuntu-ports/|https://ports.ubuntu.com/ubuntu-ports/)
+                        if [[ "$choice" == "arm64" ]]; then
+                            set_val APT_SOURCE "http://ports.ubuntu.com/ubuntu-ports/"
+                        else
+                            set_val APT_SOURCE "http://archive.ubuntu.com/ubuntu/"
+                        fi ;;
+                esac
                 ;;
             cache)
                 local yn

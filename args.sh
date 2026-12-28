@@ -40,6 +40,10 @@ export ALLOW_CROSS_VERSION_BUILD="0"
 # Ubuntu mirror used by debootstrap and the Live rootfs.
 # `make customize` writes the Ubuntu mirror URL here when you choose the
 # "Ubuntu mirror" server type; the official Ubuntu keyring signs these repos.
+# build.sh automatically switches this official default to match TARGET_ARCH:
+# amd64 -> archive.ubuntu.com/ubuntu/, arm64 -> ports.ubuntu.com/ubuntu-ports/.
+# If you set a custom mirror, it must match the target architecture
+# (use an ubuntu-ports mirror such as mirrors.aliyun.com/ubuntu-ports for arm64).
 export APT_SOURCE="http://archive.ubuntu.com/ubuntu/"
 
 # Lowercase system name. Also used as the ISO search file and hostname.

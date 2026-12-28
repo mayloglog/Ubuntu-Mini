@@ -27,6 +27,31 @@ case "$TARGET_ARCH" in
         ;;
 esac
 
+# Official Ubuntu repositories are split by architecture: archive.ubuntu.com
+# hosts amd64/i386, while ports.ubuntu.com/ubuntu-ports hosts arm64 and the
+# other non-x86 architectures. Rewrite only empty or official default URLs so
+# that switching TARGET_ARCH never points debootstrap/apt at the wrong tree.
+# Any user-supplied mirror is used verbatim (arm64 mirrors must follow the
+# ubuntu-ports layout, e.g. mirrors.aliyun.com/ubuntu-ports).
+function resolve_ubuntu_apt_source() {
+    local default_amd64="http://archive.ubuntu.com/ubuntu/"
+    local default_arm64="http://ports.ubuntu.com/ubuntu-ports/"
+    local official_target
+    case "$TARGET_ARCH" in
+        amd64) official_target="$default_amd64" ;;
+        arm64) official_target="$default_arm64" ;;
+        *) return 0 ;;
+    esac
+    case "${APT_SOURCE:-}" in
+        ""|\
+        "$default_amd64"|"https://archive.ubuntu.com/ubuntu/"|\
+        "$default_arm64"|"https://ports.ubuntu.com/ubuntu-ports/")
+            APT_SOURCE="$official_target" ;;
+    esac
+    export APT_SOURCE
+}
+resolve_ubuntu_apt_source
+
 function bind_signal() {
     print_ok "Bind signal..."
     trap umount_on_exit EXIT

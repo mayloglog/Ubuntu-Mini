@@ -64,7 +64,7 @@ No desktop, display manager, installer, branded theme, language packs or persist
 
 ### Configuration
 
-make customize asks for 8 values (input boxes, no dialog-only --form); make menuconfig is a full TUI. Both write args.sh.
+make customize asks for 9 values (input boxes, no dialog-only --form); make menuconfig is a full TUI. Both write args.sh.
 
 | Field                | Variable                       | Notes                                                                                                                |
 | -------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
@@ -72,10 +72,13 @@ make customize asks for 8 values (input boxes, no dialog-only --form); make menu
 | Display name         | TARGET_BUSINESS_NAME           | Human-readable name in ISO metadata and boot menu.                                                                   |
 | Version              | TARGET_BUILD_VERSION           | e.g. 1.0.0, 2.0.0-beta1.                                                                                             |
 | Ubuntu codename      | TARGET_UBUNTU_VERSION          | debootstrap suite, e.g. tenacious; a wrong value breaks apt.                                                         |
+| Target architecture  | TARGET_ARCH                    | amd64 or arm64 (default: host architecture); arm64 uses Ubuntu Ports and produces a UEFI-only ISO.                    |
 | APT server           | APT_SOURCE / CUSTOM_APT_SERVER | Empty = Ubuntu repos only. Otherwise choose Ubuntu mirror (no key needed) or custom signed repo (key auto-imported). |
 | Keep downloaded .deb | KEEP_DOWNLOADED_DEBS           | yes/no; reuses apt packages after an interrupted build.                                                              |
 | Cross-version build  | ALLOW_CROSS_VERSION_BUILD      | yes/no; allow target codename to differ from host.                                                                   |
 | SquashFS compression | SQUASHFS_COMPRESSION           | xz (default), zstd, gzip, lzo, lz4.                                                                                  |
+
+**Target architecture**: `make customize` (and `make menuconfig` → **Build Options**) offers `amd64` and `arm64` and writes `TARGET_ARCH` (default: the build host's architecture). Ubuntu's official repositories are split by architecture, so `build.sh` automatically selects `http://archive.ubuntu.com/ubuntu/` for amd64 and `http://ports.ubuntu.com/ubuntu-ports/` for arm64; both `make customize` and `make menuconfig` keep `APT_SOURCE` in sync when switching. A custom mirror must follow the matching layout (`.../ubuntu-ports` for arm64). arm64 ISOs are UEFI-only (no BIOS/El Torito image) and use `BOOTAA64.EFI`, `grubaa64.efi` and `mmaa64.efi`; building on a non-arm64 host needs `qemu-user-binfmt`, which `make bootstrap` installs automatically when host and target architectures differ.
 
 **APT server**: a mirror replaces system sources and uses Ubuntu's official keyring, without probing for custom keys. A custom signed repo is written to CUSTOM_APT_SERVER; the script probes common key URLs and saves the key to keys/custom-archive-keyring.gpg, then adds a deb822 source at <server>/artifacts/<name>/ (suite <codename>-addon, component main). Override via make menuconfig → **Repositories** or edit CUSTOM_APT_KEY_URL, CUSTOM_APT_REPO_PATH, CUSTOM_APT_SUITE, CUSTOM_APT_COMPONENTS in args.sh.
 

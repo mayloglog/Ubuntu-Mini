@@ -63,7 +63,7 @@ make iso 是定制根系统唯一的 initrd 重建点：它重新挂载根文件
 
 ### 配置
 
-make customize 依次询问 8 项（通用输入框，不依赖 dialog 专有的 --form）；make menuconfig 是完整 TUI。两者都写入 args.sh。
+make customize 依次询问 9 项（通用输入框，不依赖 dialog 专有的 --form）；make menuconfig 是完整 TUI。两者都写入 args.sh。
 
 | 项目          | 变量                             | 说明                                                          |
 | ----------- | ------------------------------ | ----------------------------------------------------------- |
@@ -71,10 +71,13 @@ make customize 依次询问 8 项（通用输入框，不依赖 dialog 专有的
 | 显示名         | TARGET_BUSINESS_NAME           | ISO 元数据与启动菜单中的可读名称。                                         |
 | 系统版本        | TARGET_BUILD_VERSION           | 例如 1.0.0、2.0.0-beta1。                                       |
 | Ubuntu 代号   | TARGET_UBUNTU_VERSION          | debootstrap 使用的 suite，例如 tenacious；填错会导致 apt 失败。            |
+| 目标架构       | TARGET_ARCH                    | amd64 或 arm64（默认与构建机相同）；arm64 使用 Ubuntu Ports 源，生成纯 UEFI ISO。 |
 | APT 服务器     | APT_SOURCE / CUSTOM_APT_SERVER | 留空则只使用 Ubuntu 官方源；否则选择 Ubuntu 镜像（无需 key）或自定义签名仓库（自动导入 key）。 |
 | 保留 deb 包    | KEEP_DOWNLOADED_DEBS           | yes/no；选择yes则中断后可复用已下载的 apt 包。                              |
 | 跨版本构建       | ALLOW_CROSS_VERSION_BUILD      | yes/no；选择yes则允许目标代号与构建机不同。                                  |
 | SquashFS 压缩 | SQUASHFS_COMPRESSION           | xz（默认）、zstd、gzip、lzo、lz4。                                   |
+
+**目标架构**：`make customize`（以及 `make menuconfig` → **Build Options**）提供 amd64 / arm64 选择，写入 TARGET_ARCH（默认为构建机架构）。Ubuntu 官方源按架构分开，因此 build.sh 会自动为 amd64 使用 archive.ubuntu.com/ubuntu/、为 arm64 使用 ports.ubuntu.com/ubuntu-ports/；切换架构时 make customize 与 make menuconfig 也会同步 APT_SOURCE。自定义镜像必须与目标架构匹配（arm64 需使用 .../ubuntu-ports 布局的镜像）。arm64 镜像为纯 UEFI（不含 BIOS/El Torito 引导镜像），使用 BOOTAA64.EFI / grubaa64.efi / mmaa64.efi；在非 arm64 宿主上交叉构建需要 qemu-user-binfmt，make bootstrap 会在宿主与目标架构不同时自动安装。
 
 **APT 服务器**：镜像会替换系统源并使用 Ubuntu 官方 keyring，不探测自定义 key；自定义签名仓库写入 CUSTOM_APT_SERVER，脚本探测常见 key 地址并保存到keys/custom-archive-keyring.gpg，生成 deb822 源 <服务器>/artifacts/<系统名>/（suite <代号>-addon，组件 main）。布局不同时可在 make menuconfig 的 **Repositories** 或修改 args.sh 中的 CUSTOM_APT_KEY_URL、CUSTOM_APT_REPO_PATH、CUSTOM_APT_SUITE、CUSTOM_APT_COMPONENTS。
 

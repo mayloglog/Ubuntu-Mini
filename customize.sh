@@ -125,6 +125,21 @@ inputbox "Ubuntu codename" \
     "$(get TARGET_UBUNTU_VERSION)" || exit 0
 codename=$(printf '%s' "$result" | tr -d '[:space:]')
 
+# Target architecture. Put this before the APT server step because the
+# official Ubuntu source differs by architecture (archive vs ubuntu-ports).
+arch_current=$(get TARGET_ARCH)
+arch_text="Choose the CPU architecture of the generated ISO.\nCurrent: $arch_current\n\narm64 uses Ubuntu Ports and produces a UEFI-only ISO."
+if [[ "$arch_current" == "arm64" ]]; then
+    menu_choice "Target Architecture" "$arch_text" \
+        arm64 "ARM 64-bit (Snapdragon, Apple Silicon, Raspberry Pi)" \
+        amd64 "Intel / AMD 64-bit (x86_64)" || exit 0
+else
+    menu_choice "Target Architecture" "$arch_text" \
+        amd64 "Intel / AMD 64-bit (x86_64)" \
+        arm64 "ARM 64-bit (Snapdragon, Apple Silicon, Raspberry Pi)" || exit 0
+fi
+arch_value="$result"
+
 inputbox "APT server" "Custom APT server URL (empty = Ubuntu only):" "$(get CUSTOM_APT_SERVER)" || exit 0
 server=$(printf '%s' "$result" | tr -d '[:space:]')
 server=${server%/}
@@ -202,7 +217,7 @@ key_url=""
 if [[ "$server_type" == "mirror" ]]; then
     if ! curl -fsSL --max-time 30 -o /dev/null "$server/dists/$codename/Release" 2>/dev/null; then
         msg "Mirror check failed" \
-            "Could not find:\n$server/dists/$codename/Release\n\nCheck the URL, and confirm the codename at https://launchpad.net/ubuntu/."
+            "Could not find:\n$server/dists/$codename/Release\n\nCheck the URL, and confirm the codename at https://launchpad.net/ubuntu/.\nFor arm64, use an ubuntu-ports mirror such as http://ports.ubuntu.com/ubuntu-ports/."
         exit 1
     fi
 elif [[ -n "$server" ]]; then
@@ -213,7 +228,13 @@ elif [[ -n "$server" ]]; then
     fi
 fi
 
-DEFAULT_APT_SOURCE="http://archive.ubuntu.com/ubuntu/"
+# Official Ubuntu source must match the target architecture.
+if [[ "$arch_value" == "arm64" ]]; then
+    DEFAULT_APT_SOURCE="http://ports.ubuntu.com/ubuntu-ports/"
+else
+    DEFAULT_APT_SOURCE="http://archive.ubuntu.com/ubuntu/"
+fi
+set_val TARGET_ARCH "$arch_value"
 set_val TARGET_NAME "$name"
 set_val TARGET_BUSINESS_NAME "$display"
 set_val TARGET_BUILD_VERSION "$version"
@@ -239,11 +260,11 @@ cache_text=$([[ "$keep_value" == "1" ]] && printf 'yes' || printf 'no')
 cross_text=$([[ "$cross_value" == "1" ]] && printf 'yes' || printf 'no')
 if [[ "$server_type" == "mirror" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
+        "System: $display ($name) $version\nArchitecture: $arch_value\nUbuntu codename: $codename\nUbuntu mirror: $server/\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
 elif [[ -n "$key_url" ]]; then
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
+        "System: $display ($name) $version\nArchitecture: $arch_value\nUbuntu codename: $codename\nCustom APT server: $server\nKey imported from:\n$key_url\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
 else
     msg "Configuration saved" \
-        "System: $display ($name) $version\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
+        "System: $display ($name) $version\nArchitecture: $arch_value\nUbuntu codename: $codename\nAPT server: none (Ubuntu repositories only)\nKeep .deb cache: $cache_text\nAllow cross-version build: $cross_text\nSquashFS compression: $comp_value"
 fi
