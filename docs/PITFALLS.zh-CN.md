@@ -23,6 +23,7 @@
 | `make chroot` 后没生成 ISO，或改动被覆盖 | 命令语义 | [D2](#d2-chroot-与-iso-的职责边界) |
 | ISO 启动掉进 `(initramfs)` / emergency shell | 启动链 | [E1](#e1-启动落入-initramfs-的根因链) |
 | GRUB 里加了 `iso-scan/filename` 反而启动失败 | 启动链 | [E2](#e2-不要加-iso-scanfilename) |
+| Hyper-V / VMware / VirtualBox / QEMU / Xen 下卡在找 ISO | 虚拟机 initrd 驱动 | [E3](#e3-虚拟机启动hyper-v-与其他-hypervisor-的存储驱动) |
 | 装了 Cinnamon 后 initrd 被覆盖、启动失败 | dracut 冲突 | [G1](#g1-cinnamon--dracut-与-casper-冲突) |
 | 系统装好后桌面版本对不上 | 跨版本 | [G2](#g2-跨版本构建的依赖陷阱) |
 | apt-cache 只有几十 MB，但构建显示下载 1GB | apt 缓存 | [F1](#f1-apt-install-会删除下载的-deb) |
@@ -176,6 +177,16 @@
 - `iso-scan/filename` 只适用于"ISO 放硬盘上用 GRUB loopback 启动"的场景。
 - 本项目的 `/$TARGET_NAME` 标记文件只包含 `args.sh`，**不是 ISO 镜像**；直接挂载 ISO 时加这个参数反而会导致启动失败。
 - `build_iso()` 最后还会拒绝封装**缺少 `scripts/casper`** 或**含 dracut 文件**的 initrd，作为最后一道防线。
+
+### E3. 虚拟机启动：Hyper-V 与其他 Hypervisor 的存储驱动
+
+> 来源：对照 [arch-mini 的 Hyper-V 坑](../arch-mini/docs/PITFALLS.zh-CN.md) 自查后加固；**尚未在各虚拟机实机启动验证**，下面记录的是配置层面的风险与当前固化对策。
+
+- **arch-mini 的症状**：同一 ISO 在 VirtualBox 能启动，在 Hyper-V Gen 2（虚拟 DVD 走合成 SCSI）却卡在 `Waiting 10 seconds for device /dev/disk/by-uuid/<ISO_UUID>`，随后落入 `rootfs ~#` 救援 shell；`tdx: TDX not supported by the host platform` 只是无关提示。根因是 `mkinitcpio` 的 `autodetect` 只看到构建宿主的设备，initramfs 缺少 `hv_vmbus` / `hv_storvsc`。
+- **本项目的差异与风险**：这里用的是 initramfs-tools + casper，`/etc/initramfs-tools/initramfs.conf` 固定 `MODULES=most`（不是 `autodetect`），因此**不存在必然失败的根因**；但 `mods/99-casper-live-initrd/install.sh` 用 `: > /etc/initramfs-tools/modules` 清空重写显式清单，原先只列了 `loop squashfs overlay isofs vfat sd_mod sr_mod cdrom ata_piix ahci libahci virtio_* usb_storage vboxvideo`，**完全没有 `hv_*`**，也没有构建期校验。一旦 `MODULES=most` 行为变化或有人改成 `MODULES=dep`、又或在 chroot 里手工追加过 `hv_*` 被清空重写，Hyper-V Gen 2 就会复现同样症状（casper 找不到 ISO/squashfs → `(initramfs)` shell）；`tdx` 提示同样可忽略。
+- **当前对策**：显式清单已补 `hv_vmbus hv_storvsc hv_netvsc`（`hv_vmbus` 排最前，其余 `hv_*` 依赖它），并一并补上 VMware（`vmw_pvscsi mptspi mptsas vmxnet3`）、QEMU/KVM（`virtio_net nvme`）、Xen（`xen_blkfront xen_netfront`）及 `e1000e`。清单里的每个模块都会先按 `/lib/modules/$kernel_version` 过滤 `.ko*`，内核没编译的模块自动跳过，因此 amd64/arm64 都不会因缺模块而中断 `update-initramfs`；**不要加入内核未编译的 `hv_blkvsc`**（Hyper-V 合成 DVD/磁盘实际由 `hv_storvsc` 提供）。
+- **构建期验证**：`mods/99` 在生成 initrd 后会用 `lsinitramfs` 打印实际进入镜像的 `hv_*` / `vmw_pvscsi` / `virtio_blk` / `xen_blkfront` / `nvme` / `sd_mod` / `sr_mod`，可直接从构建日志确认，不必先启动 ISO。启动时若仍卡在找设备，GRUB 进入 Advanced Options → Safe Graphics（`nomodeset`）不改变存储驱动，应改查 initrd 内容与虚拟机控制器类型（Hyper-V Gen 2 DVD 需在 SCSI 控制器下）。
+- **引导封装自查**：amd64 由 `xorriso` 生成 BIOS（El Torito `boot/grub/bios.img`）+ UEFI（`EFI/efiboot.img` 内官方签名 `BOOTX64.EFI`）混合 ISO，覆盖 VirtualBox/VMware/Hyper-V Gen 1/Gen 2；arm64 是纯 UEFI（`BOOTAA64.EFI`），Hyper-V Gen 2 on ARM 同样需要上述 `hv_*` 驱动。
 
 ---
 

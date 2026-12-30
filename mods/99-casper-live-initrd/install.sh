@@ -101,15 +101,27 @@ else
 fi
 
 # Always include the modules needed to find and mount the ISO/squashfs, plus
-# VirtualBox's common disk/CD controllers. Desktop packages do not guarantee
-# these are present in the final initramfs.
+# the common virtual-machine disk/CD/network controllers. Desktop packages do
+# not guarantee these are present in the final initramfs.
+#
+# Hyper-V Gen 2 attaches its virtual DVD through the synthetic SCSI controller,
+# so hv_vmbus/hv_storvsc must be present: without them casper waits for
+# /dev/disk/by-uuid/<ISO_UUID> and drops into an (initramfs) shell even when
+# the same ISO boots in VirtualBox. hv_vmbus goes first because the other hv_*
+# modules depend on it. VMware, QEMU/KVM, Xen and NVMe are covered as well.
+# The existence check below skips modules not compiled into the target kernel,
+# so this list is safe on both amd64 and arm64.
 modules_file=/etc/initramfs-tools/modules
 : > "$modules_file"
 for module in \
     loop squashfs overlay isofs vfat \
+    hv_vmbus hv_storvsc hv_netvsc \
     sd_mod sr_mod cdrom ata_piix ahci libahci \
+    vmw_pvscsi mptspi mptsas \
     virtio_blk virtio_scsi virtio_pci \
+    nvme xen_blkfront \
     usb_storage uas xhci_hcd ehci_hcd ohci_hcd uhci_hcd \
+    virtio_net vmxnet3 xen_netfront e1000e \
     virtio_gpu qxl bochs vmwgfx vboxvideo; do
     if find "/lib/modules/$kernel_version" -type f -name "${module}.ko*" \
         -print -quit 2>/dev/null | grep -q .; then
@@ -140,6 +152,14 @@ if lsinitramfs "$initrd" 2>/dev/null | grep -q 'dracut'; then
     print_error "dracut files found in $initrd; remove the dracut module/packages before rebuilding"
     exit 1
 fi
+
+# Print the hypervisor drivers that actually landed in the initrd, so a
+# Hyper-V/VMware/QEMU boot failure can be diagnosed from the build log without
+# booting the ISO. Capture the listing first to avoid SIGPIPE under pipefail.
+initrd_list=$(lsinitramfs "$initrd" 2>/dev/null || true)
+print_info "Hypervisor and storage drivers in $initrd:"
+printf '%s\n' "$initrd_list" | grep -E \
+    'hv_vmbus|hv_storvsc|hv_netvsc|vmw_pvscsi|virtio_blk|xen_blkfront|nvme|sd_mod|sr_mod' || true
 
 if command -v file >/dev/null 2>&1; then
     initrd_type=$(file -b "$initrd" 2>/dev/null || true)
